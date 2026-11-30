@@ -210,15 +210,18 @@
                 <i data-lucide="info" class="w-4 h-4"></i>
                 คำแนะนำการใช้งาน AI OCR (รองรับเครื่อง AI ในวง LAN และ Cloud AI):
               </div>
-              <button type="button" onclick="openApiModal(); if (['local_qwen', 'custom'].includes(document.getElementById('aiProviderSelect').value)) testAiConnection();"
+              <button type="button"
+                onclick="openApiModal(); if (['local_qwen', 'custom'].includes(document.getElementById('aiProviderSelect').value)) testAiConnection();"
                 class="shrink-0 text-[11px] bg-white hover:bg-blue-100 text-[#1B3668] font-medium px-2.5 py-1 rounded border border-blue-300 transition">
                 ทดสอบเชื่อมต่อ AI
               </button>
             </div>
             <ul class="list-disc list-inside space-y-0.5 text-slate-600">
               <li>ค่าเริ่มต้นเชื่อมต่อ <strong>Local AI (Qwen2.5-VL)</strong> ที่ <code>http://192.168.34.9:1234</code>
-                โดยไม่ต้องใช้ API Key (สำหรับไฟล์ PDF หลายหน้า ระบบจะย่อภาพไม่เกิน 1000px เพื่อคุม VRAM 4GB และส่งอ่านทีละหน้าแบบเรียงลำดับ พร้อมแสดงผลในตารางทันทีทีละบิล)</li>
-              <li>หรือเปลี่ยนไปใช้ <strong>Google Gemini</strong> (<code>gemini-2.5-flash</code>) / <strong>OpenRouter</strong>
+                โดยไม่ต้องใช้ API Key (สำหรับไฟล์ PDF หลายหน้า ระบบจะย่อภาพไม่เกิน 1000px เพื่อคุม VRAM 4GB
+                และส่งอ่านทีละหน้าแบบเรียงลำดับ พร้อมแสดงผลในตารางทันทีทีละบิล)</li>
+              <li>หรือเปลี่ยนไปใช้ <strong>Google Gemini</strong> (<code>gemini-2.5-flash</code>) /
+                <strong>OpenRouter</strong>
                 ในหน้าต่างตั้งค่าเพื่ออ่านไฟล์ PDF รวมหลายบิลได้โดยตรง</li>
               <li>ระหว่างที่บิลทยอยขึ้นในตาราง สามารถปรับแก้และเลือก
                 <strong>แผนก/หน่วยงานแยกทีละบิล</strong> แล้วกดบันทึกลง Central Hub ในคลิกเดียว
@@ -542,7 +545,8 @@
 
       <div class="space-y-3 mb-4">
         <div>
-          <label class="block text-xs font-semibold text-slate-700 mb-1">1. เลือกค่าย AI / เซิร์ฟเวอร์ (Provider)</label>
+          <label class="block text-xs font-semibold text-slate-700 mb-1">1. เลือกค่าย AI / เซิร์ฟเวอร์
+            (Provider)</label>
           <select id="aiProviderSelect" onchange="onProviderChange()"
             class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:ring-2 focus:ring-[#1B3668] focus:outline-none">
             <option value="local_qwen">Local AI Server (เพื่อน / LM Studio — ไม่ต้องใช้ API Key)</option>
@@ -639,7 +643,7 @@
     </div>
   </div>
 
-  <script src="app.js"></script>
+  <script src="app.js?v=2.2.2"></script>
 </body>
 
 </html>
