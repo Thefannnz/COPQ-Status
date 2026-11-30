@@ -13,6 +13,8 @@
     rel="stylesheet">
   <!-- SheetJS (XLSX) for Excel Import & Export -->
   <script src="https://cdn.sheetjs.com/xlsx-0.20.2/package/dist/xlsx.full.min.js"></script>
+  <!-- PDF.js for converting PDF pages to images for Local Vision AI -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
   <!-- Lucide Icons -->
   <script src="https://unpkg.com/lucide@latest"></script>
   <!-- Custom Styles -->
@@ -36,13 +38,13 @@
 
       <div class="flex items-center space-x-3">
         <span id="apiStatusBadge"
-          class="hidden sm:inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium bg-amber-500/20 text-amber-200 border border-amber-400/30">
-          <span class="w-2 h-2 rounded-full bg-amber-400 mr-1.5"></span> Demo Mode (No API Key)
+          class="hidden sm:inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium bg-emerald-500/20 text-emerald-200 border border-emerald-400/30">
+          <span class="w-2 h-2 rounded-full bg-emerald-400 mr-1.5"></span> Local AI (192.168.34.9:1234)
         </span>
         <button onclick="openApiModal()"
           class="flex items-center space-x-1.5 bg-white/10 hover:bg-white/20 text-white text-xs font-medium px-3 py-2 rounded-lg transition border border-white/20">
-          <i data-lucide="key" class="w-4 h-4"></i>
-          <span>ตั้งค่า AI / API Key</span>
+          <i data-lucide="cpu" class="w-4 h-4"></i>
+          <span>ตั้งค่า AI / Server</span>
         </button>
       </div>
     </div>
@@ -121,11 +123,18 @@
             <p class="text-xs text-slate-400">ตัวอย่างเอกสารจะแสดงที่นี่</p>
           </div>
 
-          <button id="btnRunAi" onclick="processBillWithAI()" disabled
-            class="mt-4 w-full bg-[#1B3668] hover:bg-[#14284d] disabled:bg-slate-300 text-white font-medium py-2.5 px-4 rounded-lg shadow-sm transition flex items-center justify-center gap-2">
-            <i data-lucide="sparkles" class="w-4 h-4"></i>
-            <span>วิเคราะห์และแยกบิลทั้งหมดด้วย AI OCR</span>
-          </button>
+          <div class="mt-4 flex gap-2">
+            <button id="btnRunAi" onclick="processBillWithAI()" disabled
+              class="flex-1 bg-[#1B3668] hover:bg-[#14284d] disabled:bg-slate-300 text-white font-medium py-2.5 px-4 rounded-lg shadow-sm transition flex items-center justify-center gap-2">
+              <i data-lucide="sparkles" class="w-4 h-4"></i>
+              <span>วิเคราะห์และแยกบิลทั้งหมดด้วย AI OCR</span>
+            </button>
+            <button id="btnStopAi" type="button" onclick="stopBillProcessing()"
+              class="hidden bg-[#AE232A] hover:bg-[#8f1b21] text-white font-medium py-2.5 px-4 rounded-lg shadow-sm transition flex items-center justify-center gap-1.5 text-sm shrink-0">
+              <i data-lucide="square" class="w-4 h-4"></i>
+              <span>หยุดอ่านต่อ</span>
+            </button>
+          </div>
         </div>
 
         <!-- Right: Default Batch Settings & Summary Guide -->
@@ -195,16 +204,24 @@
           </div>
 
           <!-- Quick Tips Box -->
-          <div class="bg-blue-50/70 border border-blue-200 rounded-lg p-3.5 text-xs text-slate-700 space-y-1">
-            <div class="font-semibold text-[#1B3668] flex items-center gap-1.5">
-              <i data-lucide="info" class="w-4 h-4"></i>
-              คำแนะนำสำหรับการอัปโหลด PDF รวมหลายบิล (เช่น 20 บิลใน 1 ไฟล์):
+          <div class="bg-blue-50/70 border border-blue-200 rounded-lg p-3.5 text-xs text-slate-700 space-y-1.5">
+            <div class="flex items-center justify-between gap-2">
+              <div class="font-semibold text-[#1B3668] flex items-center gap-1.5">
+                <i data-lucide="info" class="w-4 h-4"></i>
+                คำแนะนำการใช้งาน AI OCR (รองรับเครื่อง AI ในวง LAN และ Cloud AI):
+              </div>
+              <button type="button" onclick="openApiModal(); if (['local_qwen', 'custom'].includes(document.getElementById('aiProviderSelect').value)) testAiConnection();"
+                class="shrink-0 text-[11px] bg-white hover:bg-blue-100 text-[#1B3668] font-medium px-2.5 py-1 rounded border border-blue-300 transition">
+                ทดสอบเชื่อมต่อ AI
+              </button>
             </div>
             <ul class="list-disc list-inside space-y-0.5 text-slate-600">
-              <li>ใช้ค่าย <strong>Google Gemini</strong> (`gemini-2.5-flash`) หรือ <strong>OpenRouter</strong>
-                จะอ่านไฟล์ PDF หลายหน้าได้โดยตรงและแม่นยำที่สุด</li>
-              <li>หลังกดวิเคราะห์ ระบบจะแสดงรายการบิลทั้งหมดที่ดึงได้ สามารถเลือก
-                <strong>แผนก/หน่วยงานแยกทีละบิล</strong> แล้วกดบันทึกทั้งหมดเข้าสู่ Central Hub ในคลิกเดียว
+              <li>ค่าเริ่มต้นเชื่อมต่อ <strong>Local AI (Qwen2.5-VL)</strong> ที่ <code>http://192.168.34.9:1234</code>
+                โดยไม่ต้องใช้ API Key (สำหรับไฟล์ PDF หลายหน้า ระบบจะย่อภาพไม่เกิน 1000px เพื่อคุม VRAM 4GB และส่งอ่านทีละหน้าแบบเรียงลำดับ พร้อมแสดงผลในตารางทันทีทีละบิล)</li>
+              <li>หรือเปลี่ยนไปใช้ <strong>Google Gemini</strong> (<code>gemini-2.5-flash</code>) / <strong>OpenRouter</strong>
+                ในหน้าต่างตั้งค่าเพื่ออ่านไฟล์ PDF รวมหลายบิลได้โดยตรง</li>
+              <li>ระหว่างที่บิลทยอยขึ้นในตาราง สามารถปรับแก้และเลือก
+                <strong>แผนก/หน่วยงานแยกทีละบิล</strong> แล้วกดบันทึกลง Central Hub ในคลิกเดียว
               </li>
             </ul>
           </div>
@@ -508,26 +525,27 @@
   <!-- Multi-Provider AI API Key Modal -->
   <div id="apiModal"
     class="hidden fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-    <div class="bg-white rounded-xl max-w-md w-full p-6 shadow-xl border border-slate-200">
+    <div class="bg-white rounded-xl max-w-lg w-full p-6 shadow-xl border border-slate-200 max-h-[90vh] overflow-y-auto">
       <div class="flex items-center justify-between mb-3">
         <h3 class="font-bold text-[#1B3668] text-base flex items-center gap-2">
           <i data-lucide="cpu" class="w-5 h-5 text-[#AE232A]"></i>
-          ตั้งค่าผู้ให้บริการ AI (Multi-Provider API)
+          ตั้งค่าผู้ให้บริการ AI &amp; เชื่อมต่อ Local Server
         </h3>
         <button onclick="closeApiModal()" class="text-slate-400 hover:text-slate-600">
           <i data-lucide="x" class="w-5 h-5"></i>
         </button>
       </div>
       <p class="text-xs text-slate-600 mb-4">
-        เลือกค่าย AI และใส่ API Key ของคุณ (หรือวาง Key ระบบจะตรวจจับค่ายให้อัตโนมัติ ข้อมูลถูกเก็บใน LocalStorage
-        ของเบราว์เซอร์เท่านั้น)
+        เลือกเชื่อมต่อเครื่องเซิร์ฟเวอร์ AI ในวง LAN ของเพื่อน (<code>192.168.34.9:1234</code> ไม่ต้องใช้ API Key)
+        หรือเลือกค่าย Cloud AI พร้อมใส่ API Key (เก็บไว้ในเบราว์เซอร์ของคุณเท่านั้น)
       </p>
 
       <div class="space-y-3 mb-4">
         <div>
-          <label class="block text-xs font-semibold text-slate-700 mb-1">1. เลือกค่าย AI (Provider)</label>
+          <label class="block text-xs font-semibold text-slate-700 mb-1">1. เลือกค่าย AI / เซิร์ฟเวอร์ (Provider)</label>
           <select id="aiProviderSelect" onchange="onProviderChange()"
             class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:ring-2 focus:ring-[#1B3668] focus:outline-none">
+            <option value="local_qwen">Local AI Server (เพื่อน / LM Studio — ไม่ต้องใช้ API Key)</option>
             <option value="gemini">Google Gemini (รองรับ PDF + รูปภาพ)</option>
             <option value="openai">OpenAI / ChatGPT (รองรับรูปภาพ)</option>
             <option value="anthropic">Anthropic Claude (รองรับ PDF + รูปภาพ)</option>
@@ -542,9 +560,10 @@
 
         <div>
           <label class="block text-xs font-semibold text-slate-700 mb-1">2. รุ่นโมเดล (Model)</label>
-          <input type="text" id="aiModelInput" list="aiModelPresets" placeholder="เช่น gemini-2.5-flash"
+          <input type="text" id="aiModelInput" list="aiModelPresets" placeholder="เช่น qwen2.5-vl-3b-instruct"
             class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-[#1B3668] focus:outline-none" />
           <datalist id="aiModelPresets">
+            <option value="qwen2.5-vl-3b-instruct"></option>
             <option value="gemini-2.5-flash"></option>
             <option value="gpt-4o-mini"></option>
             <option value="claude-3-5-sonnet-latest"></option>
@@ -556,30 +575,42 @@
             <option value="deepseek-v4.1-flash"></option>
             <option value="grok-4.7"></option>
           </datalist>
-          <p id="aiProviderHint" class="text-[11px] text-slate-500 mt-1">แนะนำ: gemini-2.5-flash (อ่านได้ทั้ง PDF
-            และรูปภาพ)</p>
+          <p id="aiProviderHint" class="text-[11px] text-slate-500 mt-1">แนะนำ: qwen2.5-vl-3b-instruct (เชื่อม Local AI
+            ในวง LAN ไม่ต้องใช้ API Key)</p>
         </div>
 
-        <div id="customEndpointGroup" class="hidden">
-          <label class="block text-xs font-semibold text-slate-700 mb-1">Base URL (OpenAI-Compatible)</label>
-          <input type="text" id="aiBaseUrlInput" placeholder="https://api.example.com/v1/chat/completions"
-            class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-[#1B3668] focus:outline-none" />
+        <div id="customEndpointGroup">
+          <label class="block text-xs font-semibold text-slate-700 mb-1">Endpoint URL (OpenAI-Compatible)</label>
+          <div class="flex gap-2">
+            <input type="text" id="aiBaseUrlInput" placeholder="http://192.168.34.9:1234/v1/chat/completions"
+              class="flex-1 px-3 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-[#1B3668] focus:outline-none" />
+            <button type="button" id="btnTestAiConn" onclick="testAiConnection()"
+              class="shrink-0 px-3 py-2 text-xs font-medium bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-300 rounded-lg transition">
+              ทดสอบเชื่อมต่อ
+            </button>
+          </div>
+          <p class="text-[11px] text-slate-500 mt-1">
+            สำหรับ LM Studio ของเพื่อน ให้เปิด <strong>Serve on Local Network</strong> และ <strong>Enable CORS</strong>
+            ที่พอร์ต 1234
+          </p>
         </div>
 
-        <div>
+        <div id="connectionTestResult" class="hidden text-xs rounded-lg p-2.5 border"></div>
+
+        <div id="apiKeyGroup">
           <div class="flex items-center justify-between mb-1">
-            <label class="block text-xs font-semibold text-slate-700">3. API Key</label>
+            <label id="aiApiKeyLabel" class="block text-xs font-semibold text-slate-700">3. API Key</label>
             <span id="detectedProviderTag" class="text-[11px] font-medium text-emerald-600"></span>
           </div>
           <input type="password" id="aiApiKeyInput" oninput="autoDetectProviderFromKey(this.value)"
-            placeholder="วาง API Key (เช่น AIza..., sk-..., sk-ant-, xai-...)"
+            placeholder="วาง API Key (เว้นว่างได้สำหรับ Local AI / Custom)"
             class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-[#1B3668] focus:outline-none" />
         </div>
       </div>
 
       <div class="flex justify-between items-center pt-2 border-t border-slate-100">
         <button onclick="clearApiSettings()"
-          class="px-3 py-2 text-xs font-medium text-[#AE232A] hover:bg-red-50 rounded-lg">ล้างการตั้งค่า</button>
+          class="px-3 py-2 text-xs font-medium text-[#AE232A] hover:bg-red-50 rounded-lg">รีเซ็ตเป็นค่าเริ่มต้น</button>
         <div class="flex gap-2">
           <button onclick="closeApiModal()"
             class="px-4 py-2 text-xs font-medium text-slate-600 hover:bg-slate-100 rounded-lg">ยกเลิก</button>
