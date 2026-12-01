@@ -445,7 +445,7 @@ function normalizeChatCompletionsUrl(rawUrl, fallbackUrl = PROVIDER_DEFAULTS.loc
     if (!parsed.pathname || parsed.pathname === '/') {
       return `${url}/v1/chat/completions`;
     }
-  } catch (_) {}
+  } catch (_) { }
   return url;
 }
 
@@ -468,7 +468,7 @@ function getAiConfig() {
         }
         return parsed;
       }
-    } catch (e) {}
+    } catch (e) { }
   }
   const legacyKey = localStorage.getItem(LEGACY_API_KEY_STORAGE);
   if (legacyKey) {
@@ -622,7 +622,7 @@ function updateApiBadge() {
     let hostLabel = '192.168.34.9:1234';
     try {
       hostLabel = new URL(normalizeChatCompletionsUrl(cfg.baseUrl)).host || hostLabel;
-    } catch (_) {}
+    } catch (_) { }
     const prefix = cfg.provider === 'local_qwen' ? 'Local AI' : 'Custom AI';
     badge.className = 'hidden sm:inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium bg-emerald-500/20 text-emerald-200 border border-emerald-400/30';
     badge.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-400 mr-1.5"></span> ${prefix} (${escapeHtml(hostLabel)})`;
@@ -954,7 +954,7 @@ function parseAiJsonPayload(rawText) {
     if (candidate) {
       try {
         return JSON.parse(candidate);
-      } catch (_) {}
+      } catch (_) { }
     }
   }
 
@@ -1183,7 +1183,7 @@ async function iteratePdfPagesAsImages(pdfSource, options = {}, onPage) {
     if (typeof pdf.destroy === 'function') {
       try {
         await pdf.destroy();
-      } catch (_) {}
+      } catch (_) { }
     }
   }
 }
@@ -1329,13 +1329,13 @@ async function callAnthropicProvider(cfg, prompt, fileObj) {
   const isPdf = fileObj.mimeType === 'application/pdf';
   const mediaBlock = isPdf
     ? {
-        type: 'document',
-        source: { type: 'base64', media_type: 'application/pdf', data: fileObj.base64 }
-      }
+      type: 'document',
+      source: { type: 'base64', media_type: 'application/pdf', data: fileObj.base64 }
+    }
     : {
-        type: 'image',
-        source: { type: 'base64', media_type: fileObj.mimeType, data: fileObj.base64 }
-      };
+      type: 'image',
+      source: { type: 'base64', media_type: fileObj.mimeType, data: fileObj.base64 }
+    };
 
   const response = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
@@ -1917,7 +1917,7 @@ function handleExcelUpload(event) {
   if (!file) return;
 
   const reader = new FileReader();
-  reader.onload = function(e) {
+  reader.onload = function (e) {
     const data = new Uint8Array(e.target.result);
     const workbook = XLSX.read(data, { type: 'array' });
     const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
@@ -1964,8 +1964,8 @@ function renderExcelStaging() {
         <td class="px-3 py-2">${escapeHtml(r.owner)}</td>
         <td class="px-3 py-2 text-center">
           ${isHigh
-            ? '<span class="px-2 py-0.5 rounded bg-red-100 text-[#AE232A] font-medium">Alert (>10k)</span>'
-            : '<span class="px-2 py-0.5 rounded bg-emerald-100 text-emerald-700">พร้อมนำเข้า</span>'}
+        ? '<span class="px-2 py-0.5 rounded bg-red-100 text-[#AE232A] font-medium">Alert (>10k)</span>'
+        : '<span class="px-2 py-0.5 rounded bg-emerald-100 text-emerald-700">พร้อมนำเข้า</span>'}
         </td>
       </tr>
     `;
