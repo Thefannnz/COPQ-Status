@@ -53,7 +53,6 @@ function loadRecordsFromStorage() {
   try {
     const raw = localStorage.getItem(HUB_STORAGE_KEY);
     copqRecords = raw ? JSON.parse(raw) : [];
-    // Ensure legacy records have hubOwner & eMemoStatus
     copqRecords = copqRecords.map((r, i) => ({
       ...r,
       id: r.id || r.docNo || `CASE-${Date.now()}-${i}`,
@@ -120,11 +119,9 @@ function initPortalScopeFromUrl() {
 // คัดแยกบิลเข้า 2 Hub ตามเกณฑ์ไฟล์ 1.BPK_COPQ_(Project_Trainee).xlsx
 function classifyBillToHub(bill) {
   const text = `${bill.costType || ''} ${bill.rootCause || ''} ${bill.desc || ''} ${bill.dept || ''}`.toLowerCase();
-  // Quality Center (QC): COGQ, ป้องกัน, ประเมินผล, อบรม, สอบเทียบ, HA/JCI, ระบบคุณภาพ
   if (/cogq|ป้องกัน|ประเมิน|อบรม|สอบเทียบ|audit|jci|ha\b|system|มาตรฐานคุณภาพ/.test(text)) {
     return 'QC';
   }
-  // Risk Management (RM): ค่ารักษาเพิ่มเติม, ชดเชยเยียวยา, อุบัติการณ์ทางคลินิก
   return 'RM';
 }
 
@@ -149,7 +146,6 @@ function changeRecordHub(recKey, newHub) {
   renderHubTable();
 }
 
-// อัปเดตสถานะ e-Memo SAP (1.สำเร็จ / 2.รออนุมัติ / 3.ยกเลิก) ให้ทุกฝ่ายและ Power BI เห็นตรงกัน
 function updateEMemoStatus(recKey, newStatus) {
   const idx = copqRecords.findIndex((r, i) => String(r.id || r.docNo || i) === String(recKey));
   if (idx === -1) return;
@@ -195,7 +191,6 @@ function showOutlookToast(msg) {
   }
 }
 
-// Export เฉพาะ Hub ที่เลือก + ยิงแจ้งเตือนเข้า Outlook ผ่าน Power Automate
 async function exportHubAndNotify(targetHub) {
   if (lockedPortalHub && targetHub !== lockedPortalHub) {
     alert('คุณไม่มีสิทธิ์ Export ข้อมูลของอีกฝ่าย');
@@ -444,7 +439,7 @@ function handleOcrFile(event) {
       const base64 = reader.result.split(',')[1];
       ocrSelectedFiles.push({
         name: file.name,
-        mimeType: file.type || (file.name.endsWith('.pdf') ? 'application/pdf' : 'image/png'),
+        mimeType: file.type || (file.name.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'image/png'),
         dataUrl: reader.result,
         base64
       });
@@ -704,7 +699,6 @@ function clearOcrStaging() {
   renderOcrStagingTable();
 }
 
-// บันทึกบิลทั้งหมดลง 2 Hub (ยังไม่ส่งแจ้งเตือนตอนบันทึก — ไปแจ้งเตือนตอนกด Export แยกฝ่าย)
 function saveAllOcrRecords() {
   if (!stagedOcrBills.length) return;
 
