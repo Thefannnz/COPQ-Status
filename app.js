@@ -1,7 +1,14 @@
-// ==================== COPQ STATUS — INPUT DATA HUB (v3.4 + Google Sheets Sync) ====================
+// ==================== COPQ STATUS — INPUT DATA HUB (path3.3 / v3.4 + Google Sheets Sync) ====================
+const APP_BRANCH_PATH = 'path3.3';
+const APP_VERSION_LABEL = 'v3.4 (Cloud Sync)';
 
 if (typeof lucide !== 'undefined') {
   lucide.createIcons();
+}
+
+const versionBadgeEl = document.getElementById('appVersionBadge');
+if (versionBadgeEl) {
+  versionBadgeEl.textContent = `Path: ${APP_BRANCH_PATH} • ${APP_VERSION_LABEL}`;
 }
 
 const STORAGE_KEY = 'copq_hub_records_v2';
