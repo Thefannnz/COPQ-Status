@@ -1,16 +1,16 @@
-// ==================== COPQ STATUS — INPUT DATA HUB (v3.1) ====================
-// Based on stable path2.2.2 + 2-Hub Routing (Risk Management vs Quality Center),
-// URL Portal Scope (?hub=rm | ?hub=qc), Power Automate Outlook Notify on Export,
-// and e-Memo SAP Status Tracking (1. สำเร็จ | 2. รออนุมัติ | 3. ยกเลิก).
+// ==================== COPQ STATUS — INPUT DATA HUB (v3.4 + Google Sheets Sync) ====================
 
 if (typeof lucide !== 'undefined') {
   lucide.createIcons();
 }
 
-const STORAGE_KEY = 'copq_hub_records_v1';
+const STORAGE_KEY = 'copq_hub_records_v2';
 const API_CONFIG_STORAGE = 'copq_ai_provider_config_v1';
 const LEGACY_API_KEY_STORAGE = 'gemini_api_key_copq';
 const NOTIFY_STORAGE_KEY = 'copq_notify_settings_v1';
+const DEFAULT_APPS_SCRIPT_WEBHOOK_URL =
+  'https://script.google.com/macros/s/AKfycbyfwCCL2eZhncy74ZUvHySyI4qe4fqi4xeJU_5o_yRnhg44h-vREgj7CHl2xCV3annQ/exec';
+const SHEET_ACCESS_KEY = 'COPQ2026';
 
 const PROVIDER_DEFAULTS = {
   local_qwen: {
@@ -125,38 +125,11 @@ function classifyBillToHub(item) {
   return 'RM';
 }
 
-let records = (JSON.parse(localStorage.getItem(STORAGE_KEY)) || [
-  {
-    id: 'COPQ-2026-001',
-    date: '2026-11-20',
-    source: 'AI Bill OCR',
-    hubOwner: 'RM',
-    dept: 'LAB - ห้องปฏิบัติการ',
-    costType: 'COPQ - Internal Failure',
-    rootCause: 'Rework / ทำซ้ำ',
-    desc: 'น้ำยาตรวจวิเคราะห์ชุดใหม่ทดแทนชุดที่เก็บรักษาอุณหภูมิผิดพลาด (INV-8841)',
-    amount: 14500.00,
-    owner: 'หัวหน้าห้องปฏิบัติการ (คุณวิภา)',
-    eMemoStatus: 'รออนุมัติ',
-    notified: true
-  },
-  {
-    id: 'COPQ-2026-002',
-    date: '2026-11-22',
-    source: 'Manual Entry',
-    hubOwner: 'QC',
-    dept: 'Quality Center - ศูนย์คุณภาพ',
-    costType: 'COGQ - Appraisal',
-    rootCause: 'Quality Audit / การตรวจสอบคุณภาพ',
-    desc: 'ค่าธรรมเนียมตรวจประเมินและอบรมมาตรฐานคุณภาพ HA / JCI ประจำปี',
-    amount: 8500.00,
-    owner: 'ผู้จัดการศูนย์คุณภาพ (คุณสมชาย)',
-    eMemoStatus: 'สำเร็จ',
-    notified: true
-  }
-]).map((r, i) => ({
+// โหลดแคชเริ่มต้น (ไม่ใส่ข้อมูลตัวอย่างหลอก เพื่อป้องกันยอดเงินในเมลเกินจริง)
+let records = (JSON.parse(localStorage.getItem(STORAGE_KEY)) || []).map((r, i) => ({
   ...r,
   id: r.id || `COPQ-2026-${String(i + 1).padStart(3, '0')}`,
+  amount: parseAmount(r.amount ?? r.total),
   hubOwner: classifyBillToHub(r),
   eMemoStatus: r.eMemoStatus || 'รออนุมัติ'
 }));
@@ -198,6 +171,42 @@ if (manDateEl) manDateEl.value = todayStr;
 initPortalScopeFromUrl();
 updateApiBadge();
 renderHubTable();
+syncRecordsFromGoogleSheet(); // ดึงข้อมูลล่าสุดจาก Google Sheets ทันทีที่เปิดหน้าเว็บ
+
+// ==================== GOOGLE SHEETS 2-WAY SYNC ====================
+function getActiveGasUrl() {
+  const cfg = getNotifyConfig();
+  return cfg.webhookUrl || DEFAULT_APPS_SCRIPT_WEBHOOK_URL;
+}
+
+async function syncRecordsFromGoogleSheet() {
+  const url = `${getActiveGasUrl()}?key=${encodeURIComponent(SHEET_ACCESS_KEY)}`;
+  try {
+    const res = await fetch(url, { method: 'GET' });
+    const json = await res.json();
+    if (json.status === 'success' && Array.isArray(json.data)) {
+      records = json.data.reverse().map((r, i) => ({
+        ...r,
+        id: r.id || `COPQ-2026-${String(i + 1).padStart(3, '0')}`,
+        amount: parseAmount(r.amount),
+        hubOwner: classifyBillToHub(r),
+        eMemoStatus: r.eMemoStatus || 'รออนุมัติ'
+      }));
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(records));
+      renderHubTable();
+    }
+  } catch (err) {
+    console.warn('ซิงก์ข้อมูลจาก Google Sheets ไม่สำเร็จ (ใช้ข้อมูลแคชในเครื่องชั่วคราว):', err);
+  }
+}
+
+async function pushSyncActionToSheet(payload) {
+  try {
+    await sendAppsScriptWebhook(getActiveGasUrl(), payload);
+  } catch (err) {
+    console.error('บันทึกขึ้น Google Sheets ไม่สำเร็จ:', err);
+  }
+}
 
 // ==================== TAB NAVIGATION ====================
 function switchTab(tabName) {
@@ -264,6 +273,7 @@ function changeRecordHub(recId, newHub) {
   if (!rec) return;
   rec.hubOwner = newHub;
   saveAndRender();
+  pushSyncActionToSheet({ action: 'update_hub', id: recId, hubOwner: newHub });
 }
 
 function updateEMemoStatus(recId, newStatus) {
@@ -271,17 +281,15 @@ function updateEMemoStatus(recId, newStatus) {
   if (!rec) return;
   rec.eMemoStatus = newStatus;
   saveAndRender();
+  pushSyncActionToSheet({ action: 'update_status', id: recId, eMemoStatus: newStatus });
+  triggerOutlookToast(`อัปเดตสถานะ ${recId} เป็น "${newStatus}" ในฐานข้อมูลเรียบร้อยแล้ว`);
 }
 
 // ==================== OUTLOOK & APPS SCRIPT SETTINGS ====================
-const DEFAULT_APPS_SCRIPT_WEBHOOK_URL =
-  'https://script.google.com/macros/s/AKfycbyfwCCL2eZhncy74ZUvHySyI4qe4fqi4xeJU_5o_yRnhg44h-vREgj7CHl2xCV3annQ/exec';
-
 function getNotifyConfig() {
   try {
     const saved = JSON.parse(localStorage.getItem(NOTIFY_STORAGE_KEY) || '{}');
     const rawUrl = (saved.webhookUrl || '').trim();
-    // ละเว้น URL ตัวอย่าง (prod-xx) ที่อาจค้างใน localStorage
     const cleanUrl = /prod-xx\.southeastasia\.logic\.azure\.com/i.test(rawUrl) ? '' : rawUrl;
     return {
       rmEmails: (saved.rmEmails || '').trim(),
@@ -319,6 +327,7 @@ function saveNotifySettings() {
   };
   localStorage.setItem(NOTIFY_STORAGE_KEY, JSON.stringify(payload));
   closeNotifySettingsModal();
+  syncRecordsFromGoogleSheet();
   triggerOutlookToast('บันทึกการตั้งค่าอีเมลผู้ดูแล RM / QC และ Webhook เรียบร้อยแล้ว');
 }
 
@@ -337,6 +346,9 @@ async function exportHubAndNotify(targetHub) {
     return;
   }
 
+  // ซิงก์ข้อมูลล่าสุดก่อนคำนวณยอดส่งอีเมล เพื่อให้ตัวเลขตรงกับตาราง 100%
+  await syncRecordsFromGoogleSheet();
+
   const hubRecords = records.filter(r => classifyBillToHub(r) === targetHub);
   if (!hubRecords.length) {
     alert(`ยังไม่มีรายการบิลใน Hub ${targetHub === 'RM' ? '1. Risk Management' : '2. Quality Center'}`);
@@ -354,7 +366,7 @@ async function exportHubAndNotify(targetHub) {
     'ประเภทต้นทุน': r.costType,
     'สาเหตุ_RootCause': r.rootCause,
     'รายละเอียด': r.desc,
-    'ยอดสุทธิ_บาท': Number(r.amount || 0),
+    'ยอดสุทธิ_บาท': parseAmount(r.amount ?? r.total),
     'ผู้รับผิดชอบ': r.owner,
     'สถานะ_eMemo_SAP': r.eMemoStatus || 'รออนุมัติ'
   }));
@@ -379,28 +391,41 @@ async function exportHubAndNotify(targetHub) {
 
   const baseUrl = window.location.href.split('?')[0].split('#')[0];
   const portalLink = `${baseUrl}?hub=${targetHub.toLowerCase()}`;
-  const totalAmount = hubRecords.reduce((sum, r) => sum + Number(r.amount || 0), 0);
+
+  // คำนวณยอดเงินจากรายการจริงใน Hub นี้เท่านั้น และปัดเศษทศนิยม 2 ตำแหน่งให้ตรงกับหน้าเว็บ
+  const rawTotal = hubRecords.reduce((sum, r) => sum + parseAmount(r.amount ?? r.total), 0);
+  const totalAmount = Math.round(rawTotal * 100) / 100;
+  const formattedAmount = totalAmount.toLocaleString('th-TH', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2
+  });
+
   const hubTitle = targetHub === 'RM'
     ? 'Risk Management (ฝ่ายบริหารความเสี่ยง)'
     : 'Quality Center (ศูนย์คุณภาพ)';
 
   const itemsHtml = hubRecords
-    .slice(0, 20)
-    .map(r => `<li><b>[${escapeHtml(r.id)}]</b> ${escapeHtml(r.dept)} | ${escapeHtml(r.desc)} : <b>${Number(r.amount || 0).toLocaleString()} บาท</b> (สถานะ e-Memo SAP: ${escapeHtml(r.eMemoStatus || 'รออนุมัติ')})</li>`)
+    .map(r => {
+      const itemVal = Math.round(parseAmount(r.amount ?? r.total) * 100) / 100;
+      const itemFormatted = itemVal.toLocaleString('th-TH', {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2
+      });
+      return `<li><b>[${escapeHtml(r.id)}]</b> ${escapeHtml(r.dept)} | ${escapeHtml(r.desc)} : <b>${itemFormatted} บาท</b> (สถานะ e-Memo SAP: ${escapeHtml(r.eMemoStatus || 'รออนุมัติ')})</li>`;
+    })
     .join('');
 
-  // จัดรูปแบบให้ตรงกับ data.email, data.subject, data.message ใน Google Apps Script
   const payload = {
     email: recipientEmails,
-    subject: `[แจ้งเตือน COPQ] กรุณาทำ e-Memo ใน SAP - ${hubTitle}`,
+    subject: `[แจ้งเตือน COPQ] กรุณาทำ e-Memo ใน SAP - ${hubTitle} (รวม ${formattedAmount} บาท)`,
     message: `
       <div style="font-family: Tahoma, sans-serif; color: #1e293b; line-height: 1.6;">
         <h3 style="color: #1B3668; margin-bottom: 8px;">เรียนผู้ดูแลฝ่าย ${hubTitle}</h3>
-        <p>มีรายการบิลใหม่จำนวน <b>${hubRecords.length} รายการ</b> (ยอดรวม <b>${totalAmount.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บาท</b>)</p>
+        <p>มีรายการบิลในระบบจำนวน <b>${hubRecords.length} รายการ</b> (ยอดรวมสุทธิ <b>${formattedAmount} บาท</b>)</p>
         <p><b>ชื่อไฟล์ที่ Export:</b> ${escapeHtml(fileName)}<br>
-        <b>ลิงก์เข้าตรวจสอบและอัปเดตสถานะ e-Memo SAP:</b> <a href="${portalLink}">${portalLink}</a></p>
+        <b>ลิงก์เข้าตรวจสอบและอัปเดตสถานะ e-Memo SAP (ข้อมูลซิงก์ตรงกัน):</b> <a href="${portalLink}">${portalLink}</a></p>
         <hr style="border: 0; border-top: 1px solid #cbd5e1; margin: 12px 0;">
-        <p style="margin-bottom: 4px;"><b>รายละเอียดรายการ:</b></p>
+        <p style="margin-bottom: 4px;"><b>รายละเอียดรายการทั้งหมด (${hubRecords.length} รายการ):</b></p>
         <ul>${itemsHtml}</ul>
       </div>
     `
@@ -408,28 +433,9 @@ async function exportHubAndNotify(targetHub) {
 
   try {
     await sendAppsScriptWebhook(webhookUrl, payload);
-    triggerOutlookToast(`Export ${fileName} และส่งอีเมลแจ้งเตือนไปยัง (${recipientEmails}) เรียบร้อยแล้ว`);
+    triggerOutlookToast(`Export ${fileName} และส่งอีเมลแจ้งเตือน (${formattedAmount} ฿) ไปยัง (${recipientEmails}) เรียบร้อยแล้ว`);
   } catch (err) {
-    const isOldAzureUrl = /logic\.azure\.com/i.test(webhookUrl);
-    if (isOldAzureUrl && confirm(
-      `ลิงก์ Power Automate เดิม (${webhookUrl.slice(0, 50)}...) เชื่อมต่อไม่ได้ (${err.message})\n` +
-      `ต้องการล้างลิงก์เก่าและส่งผ่าน Google Apps Script ค่าเริ่มต้นทันทีหรือไม่?`
-    )) {
-      localStorage.setItem(NOTIFY_STORAGE_KEY, JSON.stringify({
-        rmEmails: notifyCfg.rmEmails,
-        qcEmails: notifyCfg.qcEmails,
-        webhookUrl: ''
-      }));
-      try {
-        await sendAppsScriptWebhook(DEFAULT_APPS_SCRIPT_WEBHOOK_URL, payload);
-        triggerOutlookToast(`Export ${fileName} และส่งอีเมลแจ้งเตือนไปยัง (${recipientEmails}) เรียบร้อยแล้ว`);
-        return;
-      } catch (retryErr) {
-        alert(`Export ไฟล์ ${fileName} สำเร็จ แต่ส่งแจ้งเตือนไม่สำเร็จ: ${retryErr.message}\n(หากใช้ Brave Browser กรุณาปิด Brave Shields สำหรับหน้านี้)`);
-        return;
-      }
-    }
-    alert(`Export ไฟล์ ${fileName} สำเร็จ แต่ส่งแจ้งเตือนไม่สำเร็จ: ${err.message}\n(หากใช้ Brave Browser กรุณาปิด Brave Shields สำหรับหน้านี้ หรือตรวจลิงก์ใน "ตั้งค่าแจ้งเตือน Outlook")`);
+    alert(`Export ไฟล์ ${fileName} สำเร็จ แต่ส่งแจ้งเตือนไม่สำเร็จ: ${err.message}`);
   }
 }
 
@@ -984,7 +990,7 @@ function parseAmount(val) {
   if (typeof val === 'number') {
     return Number.isFinite(val) ? val : 0;
   }
-  const normalized = thaiDigitsToArabic(val).replace(/,/g, '').trim();
+  const normalized = thaiDigitsToArabic(val).replace(/,\s*/g, '').trim();
   const match = normalized.match(/-?\d+(?:\.\d+)?/);
   if (!match) return 0;
   const num = parseFloat(match[0]);
@@ -1536,7 +1542,7 @@ function buildStagedBillRowHtml(bill, idx) {
           class="w-full px-2 py-1 text-xs border border-slate-300 rounded bg-white" />
       </td>
       <td class="px-2.5 py-2">
-        <input type="number" step="0.01" value="${bill.total}" onchange="updateStagedBill(${idx}, 'total', parseFloat(this.value) || 0)"
+        <input type="number" step="0.01" value="${parseAmount(bill.total)}" oninput="updateStagedBill(${idx}, 'total', parseAmount(this.value))"
           class="w-full px-2 py-1 text-xs text-right font-bold text-[#AE232A] border border-slate-300 rounded bg-white" />
       </td>
       <td class="px-2.5 py-2">
@@ -1805,7 +1811,7 @@ function updateOcrStagingSummary() {
   let qcCount = 0;
 
   stagedOcrBills.forEach(b => {
-    totalSum += (parseFloat(b.total) || 0);
+    totalSum += parseAmount(b.total);
     if (classifyBillToHub(b) === 'RM') rmCount++;
     else qcCount++;
   });
@@ -1850,15 +1856,16 @@ function saveAllOcrRecords() {
 
   let rmCount = 0;
   let qcCount = 0;
+  const newItems = [];
 
-  for (let i = stagedOcrBills.length - 1; i >= 0; i--) {
+  for (let i = 0; i < stagedOcrBills.length; i++) {
     const b = stagedOcrBills[i];
     const hub = classifyBillToHub(b);
     if (hub === 'RM') rmCount++;
     else qcCount++;
 
-    records.unshift({
-      id: generateCaseId(),
+    const rec = {
+      id: generateCaseId(i + 1),
       date: b.date || todayStr,
       source: 'AI Bill OCR',
       hubOwner: hub,
@@ -1866,20 +1873,25 @@ function saveAllOcrRecords() {
       costType: b.costType,
       rootCause: b.rootCause,
       desc: `[${b.docNo}] ${b.vendor} - ${b.desc}`,
-      amount: parseFloat(b.total) || 0,
+      amount: parseAmount(b.total),
       owner: b.owner || 'หัวหน้าหน่วยงานที่เกี่ยวข้อง',
       eMemoStatus: 'รออนุมัติ',
       notified: true
-    });
+    };
+    newItems.push(rec);
   }
 
-  const savedCount = stagedOcrBills.length;
+  // เพิ่มเข้าตารางหน้าเว็บและส่งบันทึกลง Google Sheets
+  [...newItems].reverse().forEach(rec => records.unshift(rec));
   saveAndRender();
-  triggerOutlookToast(`บันทึกบิลจำนวน ${savedCount} รายการเข้าสู่ 2 Hub (RM: ${rmCount} | QC: ${qcCount}) เรียบร้อยแล้ว`);
+  pushSyncActionToSheet({ action: 'insert', items: newItems });
+
+  const savedCount = stagedOcrBills.length;
+  triggerOutlookToast(`บันทึกและซิงก์บิลจำนวน ${savedCount} รายการเข้าสู่ 2 Hub (RM: ${rmCount} | QC: ${qcCount}) เรียบร้อยแล้ว`);
 
   stagedOcrBills = [];
   renderOcrStagingTable();
-  document.getElementById('ocrExtractStatus').innerHTML = `<span class="text-emerald-600 font-medium">✓ บันทึกทั้งหมด ${savedCount} บิลลง 2 Hub เรียบร้อย</span>`;
+  document.getElementById('ocrExtractStatus').innerHTML = `<span class="text-emerald-600 font-medium">✓ บันทึกทั้งหมด ${savedCount} บิลลง Google Sheets เรียบร้อย</span>`;
 }
 
 // ==================== 2. EXCEL BATCH IMPORT LOGIC ====================
@@ -1931,7 +1943,7 @@ function handleExcelUpload(event) {
         costType: row['Cost_Type'] || row['ประเภทต้นทุน'] || 'COPQ - Internal Failure',
         rootCause: row['Root_Cause'] || row['สาเหตุ'] || 'Rework / ทำซ้ำ',
         desc: row['Description'] || row['รายละเอียด'] || '-',
-        amount: parseFloat(row['Amount_THB'] || row['Amount'] || row['จำนวนเงิน'] || 0),
+        amount: parseAmount(row['Amount_THB'] ?? row['Amount'] ?? row['จำนวนเงิน'] ?? 0),
         owner: row['Owner'] || row['ผู้รับผิดชอบ'] || 'Quality Center Team'
       };
       obj.hubOwner = classifyBillToHub(obj);
@@ -1977,24 +1989,26 @@ function renderExcelStaging() {
 
 function commitExcelBatch() {
   if (!stagedExcelRows.length) return;
-  stagedExcelRows.forEach(r => {
-    records.unshift({
-      id: generateCaseId(),
-      date: r.date,
-      source: 'Excel Batch',
-      hubOwner: classifyBillToHub(r),
-      dept: r.dept,
-      costType: r.costType,
-      rootCause: r.rootCause,
-      desc: r.desc,
-      amount: r.amount,
-      owner: r.owner,
-      eMemoStatus: 'รออนุมัติ',
-      notified: true
-    });
-  });
+  const newItems = stagedExcelRows.map((r, idx) => ({
+    id: generateCaseId(idx + 1),
+    date: r.date,
+    source: 'Excel Batch',
+    hubOwner: classifyBillToHub(r),
+    dept: r.dept,
+    costType: r.costType,
+    rootCause: r.rootCause,
+    desc: r.desc,
+    amount: r.amount,
+    owner: r.owner,
+    eMemoStatus: 'รออนุมัติ',
+    notified: true
+  }));
+
+  [...newItems].reverse().forEach(rec => records.unshift(rec));
   saveAndRender();
-  triggerOutlookToast(`นำเข้าข้อมูล Excel จำนวน ${stagedExcelRows.length} รายการเข้าสู่ 2 Hub เรียบร้อยแล้ว`);
+  pushSyncActionToSheet({ action: 'insert', items: newItems });
+
+  triggerOutlookToast(`นำเข้าและซิงก์ข้อมูล Excel จำนวน ${stagedExcelRows.length} รายการเข้าสู่ 2 Hub เรียบร้อยแล้ว`);
   stagedExcelRows = [];
   document.getElementById('excelStagingArea').classList.add('hidden');
   document.getElementById('excelFileInput').value = '';
@@ -2002,23 +2016,23 @@ function commitExcelBatch() {
 
 // ==================== 3. MANUAL CASE ENTRY LOGIC ====================
 function calcManualTotal() {
-  const mat = parseFloat(document.getElementById('manMaterialCost').value) || 0;
-  const hrs = parseFloat(document.getElementById('manReworkHours').value) || 0;
-  const rate = parseFloat(document.getElementById('manHourlyRate').value) || 0;
+  const mat = parseAmount(document.getElementById('manMaterialCost').value);
+  const hrs = parseAmount(document.getElementById('manReworkHours').value);
+  const rate = parseAmount(document.getElementById('manHourlyRate').value);
   document.getElementById('manTotalCost').value = +(mat + (hrs * rate)).toFixed(2);
 }
 
 function saveManualRecord(e) {
   e.preventDefault();
   const newRec = {
-    id: generateCaseId(),
+    id: generateCaseId(1),
     date: document.getElementById('manDate').value,
     source: 'Manual Entry',
     dept: document.getElementById('manDept').value,
     costType: document.getElementById('manCostType').value,
     rootCause: document.getElementById('manRootCause').value,
     desc: document.getElementById('manDesc').value,
-    amount: parseFloat(document.getElementById('manTotalCost').value) || 0,
+    amount: parseAmount(document.getElementById('manTotalCost').value),
     owner: document.getElementById('manOwner').value,
     eMemoStatus: 'รออนุมัติ',
     notified: true
@@ -2031,21 +2045,22 @@ function saveManualRecord(e) {
 }
 
 // ==================== CENTRAL HUB & EXPORT ====================
-function generateCaseId() {
+function generateCaseId(offset = 1) {
   const maxNum = records.reduce((max, r) => {
     const m = String(r.id || '').match(/(\d+)$/);
     const n = m ? parseInt(m[1], 10) : 0;
     return n > max ? n : max;
   }, records.length);
-  const num = String(maxNum + 1).padStart(3, '0');
+  const num = String(maxNum + offset).padStart(3, '0');
   return `COPQ-2026-${num}`;
 }
 
 function addRecord(rec) {
   records.unshift(rec);
   saveAndRender();
+  pushSyncActionToSheet({ action: 'insert', items: [rec] });
   const hubLabel = rec.hubOwner === 'RM' ? '1. Risk Management (RM)' : '2. Quality Center (QC)';
-  triggerOutlookToast(`บันทึก ${rec.id} เข้าสู่ ${hubLabel} เรียบร้อยแล้ว`);
+  triggerOutlookToast(`บันทึก ${rec.id} เข้าสู่ ${hubLabel} และ Google Sheets เรียบร้อยแล้ว`);
 }
 
 function saveAndRender() {
@@ -2077,7 +2092,7 @@ function renderHubTable() {
     tbody.innerHTML = filteredRecords.map(r => {
       const hub = classifyBillToHub(r);
       const isCopq = String(r.costType || '').startsWith('COPQ');
-      const amount = parseFloat(r.amount) || 0;
+      const amount = parseAmount(r.amount ?? r.total);
       if (isCopq) copqSum += amount;
       else cogqSum += amount;
       if (amount > 10000) alertCount++;
@@ -2160,7 +2175,7 @@ function exportToExcel() {
     Cost_Type: r.costType,
     Root_Cause: r.rootCause,
     Description: r.desc,
-    Amount_THB: r.amount,
+    Amount_THB: parseAmount(r.amount ?? r.total),
     Owner: r.owner,
     eMemo_SAP_Status: r.eMemoStatus || 'รออนุมัติ'
   }));
@@ -2185,7 +2200,7 @@ function exportToCSV() {
       `"${r.costType}"`,
       `"${r.rootCause}"`,
       `"${String(r.desc || '').replace(/"/g, '""')}"`,
-      r.amount,
+      parseAmount(r.amount ?? r.total),
       `"${r.owner}"`,
       `"${r.eMemoStatus || 'รออนุมัติ'}"`
     ];
@@ -2199,8 +2214,9 @@ function exportToCSV() {
 }
 
 function clearAllRecords() {
-  if (confirm('ต้องการล้างข้อมูลในตารางทั้งหมดใช่หรือไม่?')) {
+  if (confirm('ต้องการล้างข้อมูลในตารางทั้งหมด (รวมถึงใน Google Sheets) ใช่หรือไม่?')) {
     records = [];
     saveAndRender();
+    pushSyncActionToSheet({ action: 'clear' });
   }
 }
