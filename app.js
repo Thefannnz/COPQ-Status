@@ -157,6 +157,7 @@ let records = (JSON.parse(localStorage.getItem(STORAGE_KEY)) || [
 ]).map((r, i) => ({
   ...r,
   id: r.id || `COPQ-2026-${String(i + 1).padStart(3, '0')}`,
+  amount: parseAmount(r.amount ?? r.total),
   hubOwner: classifyBillToHub(r),
   eMemoStatus: r.eMemoStatus || 'รออนุมัติ'
 }));
@@ -354,7 +355,7 @@ async function exportHubAndNotify(targetHub) {
     'ประเภทต้นทุน': r.costType,
     'สาเหตุ_RootCause': r.rootCause,
     'รายละเอียด': r.desc,
-    'ยอดสุทธิ_บาท': Number(r.amount || 0),
+    'ยอดสุทธิ_บาท': parseAmount(r.amount ?? r.total),
     'ผู้รับผิดชอบ': r.owner,
     'สถานะ_eMemo_SAP': r.eMemoStatus || 'รออนุมัติ'
   }));
@@ -379,14 +380,24 @@ async function exportHubAndNotify(targetHub) {
 
   const baseUrl = window.location.href.split('?')[0].split('#')[0];
   const portalLink = `${baseUrl}?hub=${targetHub.toLowerCase()}`;
-  const totalAmount = hubRecords.reduce((sum, r) => sum + Number(r.amount || 0), 0);
+  const totalAmount = hubRecords.reduce((sum, r) => sum + parseAmount(r.amount ?? r.total), 0);
+  const formattedAmount = totalAmount.toLocaleString('th-TH', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2
+  });
   const hubTitle = targetHub === 'RM'
     ? 'Risk Management (ฝ่ายบริหารความเสี่ยง)'
     : 'Quality Center (ศูนย์คุณภาพ)';
 
   const itemsHtml = hubRecords
     .slice(0, 20)
-    .map(r => `<li><b>[${escapeHtml(r.id)}]</b> ${escapeHtml(r.dept)} | ${escapeHtml(r.desc)} : <b>${Number(r.amount || 0).toLocaleString()} บาท</b> (สถานะ e-Memo SAP: ${escapeHtml(r.eMemoStatus || 'รออนุมัติ')})</li>`)
+    .map(r => {
+      const itemFormatted = parseAmount(r.amount ?? r.total).toLocaleString('th-TH', {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2
+      });
+      return `<li><b>[${escapeHtml(r.id)}]</b> ${escapeHtml(r.dept)} | ${escapeHtml(r.desc)} : <b>${itemFormatted} บาท</b> (สถานะ e-Memo SAP: ${escapeHtml(r.eMemoStatus || 'รออนุมัติ')})</li>`;
+    })
     .join('');
 
   // จัดรูปแบบให้ตรงกับ data.email, data.subject, data.message ใน Google Apps Script
@@ -396,7 +407,7 @@ async function exportHubAndNotify(targetHub) {
     message: `
       <div style="font-family: Tahoma, sans-serif; color: #1e293b; line-height: 1.6;">
         <h3 style="color: #1B3668; margin-bottom: 8px;">เรียนผู้ดูแลฝ่าย ${hubTitle}</h3>
-        <p>มีรายการบิลใหม่จำนวน <b>${hubRecords.length} รายการ</b> (ยอดรวม <b>${totalAmount.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บาท</b>)</p>
+        <p>มีรายการบิลใหม่จำนวน <b>${hubRecords.length} รายการ</b> (ยอดรวม <b>${formattedAmount} บาท</b>)</p>
         <p><b>ชื่อไฟล์ที่ Export:</b> ${escapeHtml(fileName)}<br>
         <b>ลิงก์เข้าตรวจสอบและอัปเดตสถานะ e-Memo SAP:</b> <a href="${portalLink}">${portalLink}</a></p>
         <hr style="border: 0; border-top: 1px solid #cbd5e1; margin: 12px 0;">
@@ -984,7 +995,7 @@ function parseAmount(val) {
   if (typeof val === 'number') {
     return Number.isFinite(val) ? val : 0;
   }
-  const normalized = thaiDigitsToArabic(val).replace(/,/g, '').trim();
+  const normalized = thaiDigitsToArabic(val).replace(/,\s*/g, '').trim();
   const match = normalized.match(/-?\d+(?:\.\d+)?/);
   if (!match) return 0;
   const num = parseFloat(match[0]);
@@ -1536,7 +1547,7 @@ function buildStagedBillRowHtml(bill, idx) {
           class="w-full px-2 py-1 text-xs border border-slate-300 rounded bg-white" />
       </td>
       <td class="px-2.5 py-2">
-        <input type="number" step="0.01" value="${bill.total}" onchange="updateStagedBill(${idx}, 'total', parseFloat(this.value) || 0)"
+        <input type="number" step="0.01" value="${parseAmount(bill.total)}" oninput="updateStagedBill(${idx}, 'total', parseAmount(this.value))"
           class="w-full px-2 py-1 text-xs text-right font-bold text-[#AE232A] border border-slate-300 rounded bg-white" />
       </td>
       <td class="px-2.5 py-2">
@@ -1805,7 +1816,7 @@ function updateOcrStagingSummary() {
   let qcCount = 0;
 
   stagedOcrBills.forEach(b => {
-    totalSum += (parseFloat(b.total) || 0);
+    totalSum += parseAmount(b.total);
     if (classifyBillToHub(b) === 'RM') rmCount++;
     else qcCount++;
   });
@@ -1866,7 +1877,7 @@ function saveAllOcrRecords() {
       costType: b.costType,
       rootCause: b.rootCause,
       desc: `[${b.docNo}] ${b.vendor} - ${b.desc}`,
-      amount: parseFloat(b.total) || 0,
+      amount: parseAmount(b.total),
       owner: b.owner || 'หัวหน้าหน่วยงานที่เกี่ยวข้อง',
       eMemoStatus: 'รออนุมัติ',
       notified: true
@@ -1931,7 +1942,7 @@ function handleExcelUpload(event) {
         costType: row['Cost_Type'] || row['ประเภทต้นทุน'] || 'COPQ - Internal Failure',
         rootCause: row['Root_Cause'] || row['สาเหตุ'] || 'Rework / ทำซ้ำ',
         desc: row['Description'] || row['รายละเอียด'] || '-',
-        amount: parseFloat(row['Amount_THB'] || row['Amount'] || row['จำนวนเงิน'] || 0),
+        amount: parseAmount(row['Amount_THB'] ?? row['Amount'] ?? row['จำนวนเงิน'] ?? 0),
         owner: row['Owner'] || row['ผู้รับผิดชอบ'] || 'Quality Center Team'
       };
       obj.hubOwner = classifyBillToHub(obj);
@@ -2002,9 +2013,9 @@ function commitExcelBatch() {
 
 // ==================== 3. MANUAL CASE ENTRY LOGIC ====================
 function calcManualTotal() {
-  const mat = parseFloat(document.getElementById('manMaterialCost').value) || 0;
-  const hrs = parseFloat(document.getElementById('manReworkHours').value) || 0;
-  const rate = parseFloat(document.getElementById('manHourlyRate').value) || 0;
+  const mat = parseAmount(document.getElementById('manMaterialCost').value);
+  const hrs = parseAmount(document.getElementById('manReworkHours').value);
+  const rate = parseAmount(document.getElementById('manHourlyRate').value);
   document.getElementById('manTotalCost').value = +(mat + (hrs * rate)).toFixed(2);
 }
 
@@ -2018,7 +2029,7 @@ function saveManualRecord(e) {
     costType: document.getElementById('manCostType').value,
     rootCause: document.getElementById('manRootCause').value,
     desc: document.getElementById('manDesc').value,
-    amount: parseFloat(document.getElementById('manTotalCost').value) || 0,
+    amount: parseAmount(document.getElementById('manTotalCost').value),
     owner: document.getElementById('manOwner').value,
     eMemoStatus: 'รออนุมัติ',
     notified: true
@@ -2077,7 +2088,7 @@ function renderHubTable() {
     tbody.innerHTML = filteredRecords.map(r => {
       const hub = classifyBillToHub(r);
       const isCopq = String(r.costType || '').startsWith('COPQ');
-      const amount = parseFloat(r.amount) || 0;
+      const amount = parseAmount(r.amount ?? r.total);
       if (isCopq) copqSum += amount;
       else cogqSum += amount;
       if (amount > 10000) alertCount++;
@@ -2160,7 +2171,7 @@ function exportToExcel() {
     Cost_Type: r.costType,
     Root_Cause: r.rootCause,
     Description: r.desc,
-    Amount_THB: r.amount,
+    Amount_THB: parseAmount(r.amount ?? r.total),
     Owner: r.owner,
     eMemo_SAP_Status: r.eMemoStatus || 'รออนุมัติ'
   }));
@@ -2185,7 +2196,7 @@ function exportToCSV() {
       `"${r.costType}"`,
       `"${r.rootCause}"`,
       `"${String(r.desc || '').replace(/"/g, '""')}"`,
-      r.amount,
+      parseAmount(r.amount ?? r.total),
       `"${r.owner}"`,
       `"${r.eMemoStatus || 'รออนุมัติ'}"`
     ];
