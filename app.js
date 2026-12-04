@@ -1,12 +1,11 @@
-// ==================== COPQ STATUS — INPUT DATA HUB (v4.1 Persistent Case ID & Pending Default) ====================
-const APP_BRANCH_PATH = 'v4.1';
-const APP_VERSION_LABEL = 'v4.1 • Case & Cost Relational';
+// ==================== COPQ STATUS — INPUT DATA HUB (v4.2 Separate Notify/Export & Granular Delete) ====================
+const APP_BRANCH_PATH = 'v4.2';
+const APP_VERSION_LABEL = 'v4.2 • Case & Cost Relational';
 
 if (typeof lucide !== 'undefined') {
   lucide.createIcons();
 }
 
-// Configure PDF.js worker
 if (typeof pdfjsLib !== 'undefined') {
   pdfjsLib.GlobalWorkerOptions.workerSrc =
     'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
@@ -20,7 +19,7 @@ if (versionBadgeEl) {
 // Storage Keys
 const CASE_STORAGE_KEY = 'copq_v4_case_logs';
 const COST_STORAGE_KEY = 'copq_v4_cost_details';
-const CASE_SEQ_STORAGE_KEY = 'copq_v4_last_case_seq'; // จำเลขลำดับ Case ID ล่าสุดถาวร แม้กดล้างข้อมูลใน Hub
+const CASE_SEQ_STORAGE_KEY = 'copq_v4_last_case_seq';
 const CUSTOM_CAT_STORAGE_KEY = 'copq_v4_cost_categories';
 const API_CONFIG_STORAGE = 'copq_ai_provider_config_v1';
 const NOTIFY_STORAGE_KEY = 'copq_notify_settings_v1';
@@ -296,7 +295,6 @@ let stagedOcrBills = [];
 let stagedExcelRows = [];
 let ocrStopRequested = false;
 
-// Ensure persistent sequence tracks existing cases on startup
 getHighestCaseSequence();
 
 function generateCostLineId(caseId) {
@@ -361,16 +359,31 @@ async function syncRecordsFromGoogleSheet() {
 async function pushSyncActionToSheet(payload) {
   const url = getActiveGasUrl();
   try {
-    await fetch(url, {
+    const res = await fetch(url, {
       method: 'POST',
-      mode: 'no-cors',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
       body: JSON.stringify({ ...payload, schemaVersion: 'v4' })
     });
-    return true;
+    const text = await res.text();
+    try {
+      return JSON.parse(text);
+    } catch (_) {
+      return { status: res.ok ? 'success' : 'error' };
+    }
   } catch (err) {
-    console.error('บันทึกขึ้น Google Sheets ไม่สำเร็จ:', err);
-    return false;
+    // Fallback mode no-cors if CORS header blocked on redirect
+    try {
+      await fetch(url, {
+        method: 'POST',
+        mode: 'no-cors',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ ...payload, schemaVersion: 'v4' })
+      });
+      return { status: 'sent_nocors' };
+    } catch (err2) {
+      console.error('ส่งข้อมูลไป Apps Script ไม่สำเร็จ:', err2);
+      return { status: 'error', message: err2.message };
+    }
   }
 }
 
@@ -625,7 +638,7 @@ function loadSampleCaseV4() {
   document.getElementById('manOwner').value = 'หัวหน้ากลุ่มงานศัลยกรรม';
   document.getElementById('manDesc').value = 'ผู้ป่วยมีภาวะแทรกซ้อนหลังหัตถการ จำเป็นต้องดูแลรักษาเพิ่มเติมและมอบส่วนลดค่าบริการพร้อมกระเช้าเยี่ยม';
   document.getElementById('manImprovement').value = 'ทบทวน Pre-op Checklist และแนวทางเฝ้าระวังหลังผ่าตัด 24 ชม. แรก';
-  document.getElementById('manNote').value = `เคสตัวอย่าง ${nextSampleId} (1 Case ID มี 3 รายการค่าใช้จ่าย สถานะเริ่มต้น: รออนุมัติ)`;
+  document.getElementById('manNote').value = `เคสตัวอย่าง ${nextSampleId} (สถานะเริ่มต้น: รออนุมัติทั้งหมด)`;
 
   draftCostLines = [
     {
@@ -843,7 +856,7 @@ function resetCostCategoriesToDefault() {
   renderDraftCostLines();
 }
 
-// ==================== CENTRAL HUB RENDERING ====================
+// ==================== CENTRAL HUB RENDERING & GRANULAR DELETE ====================
 function getScopedCases() {
   const currentFilter = lockedPortalHub || activeHubFilter;
   return caseLogs.filter(c => {
@@ -867,11 +880,29 @@ async function updateCostLineStatus(costId, newStatus) {
   triggerOutlookToast(`อัปเดตสถานะ (${item.caseId}) เป็น "${newStatus}" แล้ว`);
 }
 
+// ลบรายการค่าใช้จ่ายรายตัว (ไม่ลบเคสหลัก)
 async function deleteCostLineById(costId) {
-  if (!confirm('ต้องการลบรายการค่าใช้จ่ายบรรทัดนี้ใช่หรือไม่?')) return;
+  const target = costDetails.find(x => x.costId === costId);
+  if (!target) return;
+  if (!confirm(`ต้องการลบรายการค่าใช้จ่าย "${target.subItem}" (${formatBaht(target.amount)}) ในเคส ${target.caseId} ใช่หรือไม่?`)) return;
+
   costDetails = costDetails.filter(x => x.costId !== costId);
   saveRelationalAndRender();
   await pushSyncActionToSheet({ action: 'delete_cost_item', costId });
+  triggerOutlookToast(`ลบรายการ "${target.subItem}" ออกจาก ${target.caseId} แล้ว`);
+}
+
+// ลบทั้งเคส (รวมรายการค่าใช้จ่ายทั้งหมดของเคสนั้น)
+async function deleteCaseById(caseId) {
+  const count = costDetails.filter(x => x.caseId === caseId).length;
+  if (!confirm(`ต้องการลบเคส "${caseId}" และรายการค่าใช้จ่ายที่ผูกอยู่ทั้งหมด (${count} รายการ) ใช่หรือไม่?`)) return;
+
+  caseLogs = caseLogs.filter(c => c.caseId !== caseId);
+  costDetails = costDetails.filter(x => x.caseId !== caseId);
+  expandedCaseIds.delete(caseId);
+  saveRelationalAndRender();
+  await pushSyncActionToSheet({ action: 'delete_case', caseId });
+  triggerOutlookToast(`ลบเคส ${caseId} เรียบร้อยแล้ว (เคสถัดไปจะรันต่อที่ ${generateNextCaseId(1)})`);
 }
 
 async function changeCaseHub(caseId, newHub) {
@@ -981,6 +1012,10 @@ function renderHubCaseTable(scopedCases) {
             class="w-full px-2.5 py-1 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-semibold border border-emerald-200 text-[11px]">
             + เพิ่มค่าใช้จ่าย
           </button>
+          <button type="button" onclick="deleteCaseById('${escapeHtml(c.caseId)}')"
+            class="w-full px-2.5 py-1 rounded bg-red-50 hover:bg-red-100 text-[#AE232A] font-semibold border border-red-200 text-[11px]">
+            🗑 ลบเคสนี้
+          </button>
         </td>
       </tr>
     `;
@@ -1001,7 +1036,7 @@ function renderHubCaseTable(scopedCases) {
                   <th class="px-2.5 py-1.5 text-right">จำนวนเงิน (บาท)</th>
                   <th class="px-2.5 py-1.5 text-center">สถานะอนุมัติ</th>
                   <th class="px-2.5 py-1.5 text-left">หมายเหตุ</th>
-                  <th class="px-2.5 py-1.5 text-center">ลบ</th>
+                  <th class="px-2.5 py-1.5 text-center">ลบรายการ</th>
                 </tr>
               </thead>
               <tbody class="divide-y divide-slate-100">
@@ -1022,7 +1057,12 @@ function renderHubCaseTable(scopedCases) {
                       </select>
                     </td>
                     <td class="px-2.5 py-1.5 text-slate-500">${escapeHtml(item.note || '-')}</td>
-                    <td class="px-2.5 py-1.5 text-center"><button type="button" onclick="deleteCostLineById('${escapeHtml(item.costId)}')" class="text-slate-400 hover:text-[#AE232A] font-bold">✕</button></td>
+                    <td class="px-2.5 py-1.5 text-center">
+                      <button type="button" onclick="deleteCostLineById('${escapeHtml(item.costId)}')"
+                        class="px-2 py-0.5 rounded bg-red-50 hover:bg-red-100 text-[#AE232A] font-semibold border border-red-200 text-[10px]" title="ลบเฉพาะรายการนี้">
+                        ✕ ลบ
+                      </button>
+                    </td>
                   </tr>
                 `).join('')}
               </tbody>
@@ -1041,7 +1081,7 @@ function renderHubCostTable(scopedCosts, scopedCases) {
   if (!tbody) return;
 
   if (!scopedCosts.length) {
-    tbody.innerHTML = `<tr><td colspan="10" class="px-4 py-8 text-center text-slate-400">ยังไม่มีรายการค่าใช้จ่าย</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="11" class="px-4 py-8 text-center text-slate-400">ยังไม่มีรายการค่าใช้จ่าย</td></tr>`;
     return;
   }
 
@@ -1070,6 +1110,12 @@ function renderHubCostTable(scopedCosts, scopedCases) {
           </select>
         </td>
         <td class="px-2.5 py-2 text-slate-600">${escapeHtml(item.note || '-')}</td>
+        <td class="px-2.5 py-2 text-center">
+          <button type="button" onclick="deleteCostLineById('${escapeHtml(item.costId)}')"
+            class="px-2 py-1 rounded bg-red-50 hover:bg-red-100 text-[#AE232A] font-semibold border border-red-200 text-[11px]" title="ลบรายการนี้">
+            ✕ ลบ
+          </button>
+        </td>
       </tr>
     `;
   }).join('');
@@ -1081,7 +1127,6 @@ function getImpactBadgeClass(impact) {
   return 'bg-red-50 text-[#AE232A] border border-red-200';
 }
 
-// สีสถานะอนุมัติ: อนุมัติแล้ว = เขียว | ยกเลิก = แดง | รออนุมัติ = เหลืองอำพัน
 function getStatusBadgeClass(status) {
   if (status === 'อนุมัติแล้ว' || status === 'สำเร็จ') {
     return 'bg-emerald-50 text-emerald-700 border-emerald-300';
@@ -1097,7 +1142,7 @@ function formatBaht(num) {
   return '฿' + val.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
-// ==================== OUTLOOK & SHEETS NOTIFY + EXPORT ====================
+// ==================== SEPARATE NOTIFICATION (RM / QC) & SEPARATE EXPORT ====================
 function getNotifyConfig() {
   try {
     const saved = JSON.parse(localStorage.getItem(NOTIFY_STORAGE_KEY) || '{}');
@@ -1140,88 +1185,130 @@ function saveNotifySettings() {
   triggerOutlookToast('บันทึกการตั้งค่าอีเมลและ Google Sheets URL เรียบร้อยแล้ว');
 }
 
-async function exportHubAndNotify(targetHub) {
+// 1. ปุ่มส่งแจ้งเตือนแยกโดดๆ (RM หรือ QC)
+async function sendHubNotificationOnly(targetHub) {
+  const hubFullName = targetHub === 'RM' ? '1. Risk Management (RM)' : '2. Quality Center (QC)';
+  const notifyCfg = getNotifyConfig();
+  const recipientEmails = targetHub === 'RM' ? notifyCfg.rmEmails : notifyCfg.qcEmails;
+
+  if (!recipientEmails) {
+    alert(`ยังไม่ได้ระบุอีเมลผู้รับสำหรับ ${hubFullName}\nกรุณากดปุ่ม "ตั้งค่าแจ้งเตือน & Sync" มุมขวาบนเพื่อกรอกอีเมลก่อนครับ`);
+    openNotifySettingsModal();
+    return;
+  }
+
   const hubCases = caseLogs.filter(c => classifyBillToHub(c) === targetHub);
   if (!hubCases.length) {
-    alert(`ยังไม่มีเคสใน Hub ${targetHub === 'RM' ? '1. Risk Management' : '2. Quality Center'}`);
+    alert(`ยังไม่มีข้อมูลเคสในกลุ่ม ${hubFullName} สำหรับส่งแจ้งเตือน`);
     return;
   }
 
   const hubCaseIds = new Set(hubCases.map(c => c.caseId));
   const hubCosts = costDetails.filter(item => hubCaseIds.has(item.caseId));
-  const hubFullName = targetHub === 'RM' ? 'Risk Management' : 'Quality Center';
 
-  const wsCases = XLSX.utils.json_to_sheet(hubCases.map((c, i) => ({
-    'No.': i + 1, 'Case_ID': c.caseId, 'วันที่': c.date, 'HN': c.hn, 'EN_VN': c.enVn,
-    'Patient_Name': c.patientName, 'Occ_No': c.occNo, 'Com_No': c.comNo,
-    'Occurrence_Level': c.occLevel, 'Complaint_Level': c.comLevel,
-    'ระบบงาน': c.systemWork, 'แผนก': c.dept, 'Topic': c.topic, 'Error': c.errorType,
-    'Detail': c.detail, 'Improvement': c.improvement, 'หมายเหตุ': c.note, 'ผู้รับผิดชอบ': c.owner
-  })));
-  const wsCosts = XLSX.utils.json_to_sheet(hubCosts.map((item, i) => ({
-    'No.': i + 1, 'Case_ID': item.caseId, 'หมวดหลัก': item.category, 'รายการย่อย': item.subItem,
-    'ประเภทผลกระทบทางการเงิน': item.impactType, 'วันที่เกิดค่าใช้จ่าย': item.costDate,
-    'จำนวนเงิน_บาท': parseAmount(item.amount), 'สถานะการอนุมัติ': item.approvalStatus, 'หมายเหตุ': item.note
-  })));
-  const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, wsCases, '1_Case_Log');
-  XLSX.utils.book_append_sheet(wb, wsCosts, '2_Cost_Detail');
-  const fileName = `COPQ_${targetHub}_v4.1_${todayStr}.xlsx`;
-  XLSX.writeFile(wb, fileName);
-
-  let actual = 0, discount = 0, est = 0;
+  let actual = 0, discount = 0, est = 0, pendingCount = 0;
   hubCosts.forEach(item => {
     if (item.approvalStatus === 'ยกเลิก') return;
+    if (item.approvalStatus === 'รออนุมัติ') pendingCount++;
     const amt = parseAmount(item.amount);
     if (item.impactType === 'Discount / Revenue Loss') discount += amt;
     else if (item.impactType === 'Estimated / Opportunity Cost') est += amt;
     else actual += amt;
   });
 
-  const notifyCfg = getNotifyConfig();
-  const recipientEmails = targetHub === 'RM' ? notifyCfg.rmEmails : notifyCfg.qcEmails;
   const baseUrl = window.location.href.split('?')[0].split('#')[0];
   const portalLink = `${baseUrl}?hub=${targetHub.toLowerCase()}`;
+  const caseRowsHtml = hubCases.slice(0, 15).map(c => `
+    <tr>
+      <td style="padding:6px 8px;border:1px solid #cbd5e1;"><b>${escapeHtml(c.caseId)}</b></td>
+      <td style="padding:6px 8px;border:1px solid #cbd5e1;">${escapeHtml(c.date)}</td>
+      <td style="padding:6px 8px;border:1px solid #cbd5e1;">${escapeHtml(c.dept)}</td>
+      <td style="padding:6px 8px;border:1px solid #cbd5e1;">${escapeHtml(c.topic || '-')}</td>
+    </tr>
+  `).join('');
 
-  const syncPayload = {
-    action: 'batch_upsert_v4',
-    cases: hubCases,
-    costItems: hubCosts
-  };
+  triggerOutlookToast(`กำลังส่งอีเมลแจ้งเตือน ${hubFullName} ไปที่ ${recipientEmails}...`);
 
-  if (recipientEmails) {
-    syncPayload.email = recipientEmails;
-    syncPayload.subject = `[แจ้งเตือน COPQ v4.1] สรุปเคสและค่าใช้จ่าย - ${hubFullName} (${hubCases.length} เคส | จ่ายจริง ${formatBaht(actual)})`;
-    syncPayload.message = `
+  const result = await pushSyncActionToSheet({
+    action: 'send_notification_only',
+    targetHub,
+    email: recipientEmails,
+    subject: `[แจ้งเตือน COPQ] สรุปเคสฝ่าย ${hubFullName} (${hubCases.length} เคส | รออนุมัติ ${pendingCount} รายการ | จ่ายจริง ${formatBaht(actual)})`,
+    message: `
       <div style="font-family: Tahoma, sans-serif; color: #1e293b; line-height: 1.6;">
-        <h3 style="color: #1B3668;">เรียนผู้ดูแลฝ่าย ${hubFullName}</h3>
-        <p>สรุปข้อมูลจากระบบ <b>COPQ Status Hub (v4.1)</b>:</p>
+        <h3 style="color: #1B3668; margin-bottom: 6px;">เรียนผู้รับผิดชอบฝ่าย ${hubFullName}</h3>
+        <p>ระบบ <b>COPQ Status Hub</b> ขอแจ้งสรุปรายการเคสและค่าใช้จ่ายที่รอดำเนินการตรวจสอบ/อนุมัติ:</p>
         <ul>
-          <li><b>จำนวนเคสทั้งหมด:</b> ${hubCases.length} เคส (${hubCosts.length} รายการค่าใช้จ่าย)</li>
+          <li><b>จำนวนเคสทั้งหมด:</b> ${hubCases.length} เคส (${hubCosts.length} รายการค่าใช้จ่าย | รออนุมัติ ${pendingCount} รายการ)</li>
           <li><b>ต้นทุนจ่ายจริง (Actual Cost):</b> ${formatBaht(actual)}</li>
           <li><b>ส่วนลด/รายได้ที่ลดลง (Discount/Loss):</b> ${formatBaht(discount)}</li>
           <li><b>ต้นทุนประมาณการ/เสียโอกาส (Estimated):</b> ${formatBaht(est)}</li>
         </ul>
-        <p><b>ลิงก์เข้าตรวจสอบในระบบ:</b> <a href="${portalLink}">${portalLink}</a></p>
+        <table style="border-collapse:collapse;width:100%;font-size:13px;margin:12px 0;">
+          <thead>
+            <tr style="background:#1B3668;color:#ffffff;">
+              <th style="padding:6px 8px;border:1px solid #1B3668;text-align:left;">Case ID</th>
+              <th style="padding:6px 8px;border:1px solid #1B3668;text-align:left;">วันที่</th>
+              <th style="padding:6px 8px;border:1px solid #1B3668;text-align:left;">แผนก</th>
+              <th style="padding:6px 8px;border:1px solid #1B3668;text-align:left;">หัวข้อ (Topic)</th>
+            </tr>
+          </thead>
+          <tbody>${caseRowsHtml}</tbody>
+        </table>
+        <p><b>คลิกเข้าตรวจสอบและอนุมัติในระบบ:</b> <a href="${portalLink}">${portalLink}</a></p>
       </div>
-    `;
+    `
+  });
+
+  if (result && result.status === 'error') {
+    alert(`ส่งแจ้งเตือนไม่สำเร็จ: ${result.message || 'กรุณาตรวจสอบสิทธิ์ MailApp ใน Apps Script'}`);
+  } else {
+    triggerOutlookToast(`ส่งแจ้งเตือน ${hubFullName} ไปยัง (${recipientEmails}) เรียบร้อยแล้ว`);
+  }
+}
+
+// 2. กลุ่ม Export แยกเฉพาะ RM หรือ QC (เลือกได้ทั้ง Excel และ CSV)
+function exportHubFile(targetHub, format) {
+  const hubCases = caseLogs.filter(c => classifyBillToHub(c) === targetHub);
+  if (!hubCases.length) {
+    alert(`ยังไม่มีข้อมูลในกลุ่ม ${targetHub === 'RM' ? '1. Risk Management (RM)' : '2. Quality Center (QC)'} สำหรับ Export`);
+    return;
   }
 
-  await pushSyncActionToSheet(syncPayload);
+  const hubCaseIds = new Set(hubCases.map(c => c.caseId));
+  const hubCosts = costDetails.filter(item => hubCaseIds.has(item.caseId));
 
-  if (recipientEmails) {
-    triggerOutlookToast(`Export ${fileName}, ซิงก์เข้า Google Sheets และส่งแจ้งเตือนไปที่ (${recipientEmails}) เรียบร้อยแล้ว`);
+  if (format === 'csv') {
+    downloadRelationalCsv(hubCases, hubCosts, `COPQ_${targetHub}_${todayStr}.csv`);
   } else {
-    triggerOutlookToast(`Export ${fileName} และซิงก์ข้อมูลเข้า Google Sheets เรียบร้อยแล้ว`);
+    downloadRelationalExcel(hubCases, hubCosts, `COPQ_${targetHub}_${todayStr}.xlsx`);
   }
 }
 
 function exportToExcel() {
   const scopedCases = getScopedCases();
+  if (!scopedCases.length) {
+    alert('ยังไม่มีข้อมูลสำหรับ Export');
+    return;
+  }
   const scopedIds = new Set(scopedCases.map(c => c.caseId));
   const scopedCosts = costDetails.filter(x => scopedIds.has(x.caseId));
+  downloadRelationalExcel(scopedCases, scopedCosts, `COPQ_Hub_All_${todayStr}.xlsx`);
+}
 
-  const wsCases = XLSX.utils.json_to_sheet(scopedCases.map((c, i) => ({
+function exportToCSV() {
+  const scopedCases = getScopedCases();
+  if (!scopedCases.length) {
+    alert('ยังไม่มีข้อมูลสำหรับ Export');
+    return;
+  }
+  const scopedIds = new Set(scopedCases.map(c => c.caseId));
+  const scopedCosts = costDetails.filter(x => scopedIds.has(x.caseId));
+  downloadRelationalCsv(scopedCases, scopedCosts, `COPQ_PowerBI_All_${todayStr}.csv`);
+}
+
+function downloadRelationalExcel(casesList, costsList, fileName) {
+  const wsCases = XLSX.utils.json_to_sheet(casesList.map((c, i) => ({
     'No.': i + 1, 'Case_ID': c.caseId, 'Hub': classifyBillToHub(c), 'วันที่': c.date,
     'HN': c.hn, 'EN_VN': c.enVn, 'Patient_Name': c.patientName,
     'Occ_No': c.occNo, 'Com_No': c.comNo, 'Occurrence_Level': c.occLevel, 'Complaint_Level': c.comLevel,
@@ -1229,23 +1316,20 @@ function exportToExcel() {
     'Detail': c.detail, 'Improvement': c.improvement, 'หมายเหตุ': c.note, 'ผู้รับผิดชอบ': c.owner
   })));
 
-  const wsCosts = XLSX.utils.json_to_sheet(scopedCosts.map((item, i) => ({
+  const wsCosts = XLSX.utils.json_to_sheet(costsList.map((item, i) => ({
     'No.': i + 1, 'Case_ID': item.caseId, 'หมวดหลัก': item.category, 'รายการย่อย': item.subItem,
     'ประเภทผลกระทบทางการเงิน': item.impactType, 'วันที่เกิดค่าใช้จ่าย': item.costDate,
     'จำนวนเงิน_บาท': parseAmount(item.amount), 'สถานะการอนุมัติ': item.approvalStatus, 'หมายเหตุ': item.note
   })));
 
   const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, wsCases, '1_Case_Log');
-  XLSX.utils.book_append_sheet(wb, wsCosts, '2_Cost_Detail');
-  XLSX.writeFile(wb, `COPQ_Hub_Relational_v4.1_${todayStr}.xlsx`);
+  XLSX.utils.book_append_sheet(wb, wsCases, 'Case_Log');
+  XLSX.utils.book_append_sheet(wb, wsCosts, 'Cost_Detail');
+  XLSX.writeFile(wb, fileName);
 }
 
-function exportToCSV() {
-  const scopedCases = getScopedCases();
-  const caseMap = new Map(scopedCases.map(c => [c.caseId, c]));
-  const scopedCosts = costDetails.filter(x => caseMap.has(x.caseId));
-
+function downloadRelationalCsv(casesList, costsList, fileName) {
+  const caseMap = new Map(casesList.map(c => [c.caseId, c]));
   const headers = [
     'Case_ID', 'Hub', 'Case_Date', 'HN', 'EN_VN', 'Patient_Name', 'Occ_No', 'Com_No',
     'Occurrence_Level', 'Complaint_Level', 'System_Work', 'Department', 'Topic', 'Error',
@@ -1253,7 +1337,7 @@ function exportToCSV() {
   ];
   const csvRows = [headers.join(',')];
 
-  scopedCosts.forEach(item => {
+  costsList.forEach(item => {
     const c = caseMap.get(item.caseId) || {};
     csvRows.push([
       item.caseId, classifyBillToHub(c), c.date || '',
@@ -1280,14 +1364,14 @@ function exportToCSV() {
   const blob = new Blob(['\uFEFF' + csvRows.join('\n')], { type: 'text/csv;charset=utf-8;' });
   const link = document.createElement('a');
   link.href = URL.createObjectURL(blob);
-  link.download = `COPQ_PowerBI_v4.1_${todayStr}.csv`;
+  link.download = fileName;
   link.click();
 }
 
 async function clearAllRecords() {
   const lastSeq = getHighestCaseSequence();
   const nextIdAfterClear = `C${String(lastSeq + 1).padStart(3, '0')}`;
-  if (confirm(`ต้องการล้างข้อมูลในหน้า Hub ใช่หรือไม่?\n(ระบบจะจำลำดับ Case ID ล่าสุดไว้ รอบถัดไปจะรันต่อที่ ${nextIdAfterClear} อัตโนมัติ)`)) {
+  if (confirm(`ต้องการล้างข้อมูลทั้งหมดในหน้า Hub ใช่หรือไม่?\n(ระบบจะจำลำดับ Case ID ล่าสุดไว้ รอบถัดไปจะรันต่อที่ ${nextIdAfterClear} อัตโนมัติ)`)) {
     caseLogs = [];
     costDetails = [];
     saveRelationalAndRender();
@@ -1296,7 +1380,7 @@ async function clearAllRecords() {
   }
 }
 
-// ==================== AI BILL OCR (PDF TO JPEG + PERSISTENT CASE ID) ====================
+// ==================== AI BILL OCR ====================
 function handleOcrFile(event) {
   const files = Array.from(event.target.files || []);
   if (!files.length) return;
@@ -1639,7 +1723,7 @@ function downloadExcelTemplate() {
   const ws = XLSX.utils.json_to_sheet(templateData);
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'COPQ_v4_Template');
-  XLSX.writeFile(wb, 'COPQ_Input_Template_v4.1.xlsx');
+  XLSX.writeFile(wb, 'COPQ_Input_Template_v4.2.xlsx');
 }
 
 function handleExcelUpload(event) {
@@ -1680,7 +1764,7 @@ function handleExcelUpload(event) {
         category: row['Cost_Category'] || '1. Medical Cost', subItem: row['Cost_SubItem'] || 'ค่ารักษาเพิ่มเติม',
         impactType: row['Financial_Impact'] || 'Actual Cost',
         amount: parseAmount(row['Amount_THB'] ?? row['จำนวนเงิน'] ?? 0),
-        approvalStatus: 'รออนุมัติ', // ตั้งค่าเริ่มต้นเป็น รออนุมัติ ทั้งหมดตามกฎ v4.1
+        approvalStatus: 'รออนุมัติ',
         note: row['Note'] || row['หมายเหตุ'] || ''
       };
     });
