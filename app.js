@@ -1674,7 +1674,7 @@ function saveAllOcrRecords() {
   renderOcrStagingTable();
 }
 
-// ==================== EXCEL TEMPLATE & IMPORT (V.4 RELATIONAL) ====================
+
 function downloadExcelTemplate() {
   const templateData = [
     {
