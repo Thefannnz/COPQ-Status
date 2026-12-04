@@ -1,6 +1,7 @@
-/* Custom Styles for COPQ Status Input Data Hub */
+/* Custom Styles for COPQ Status Input Data Hub (v.4 Responsive Web & App UX) */
 body {
   font-family: 'Prompt', 'Inter', sans-serif;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .tab-btn.active {
@@ -12,4 +13,9 @@ body {
 .tab-btn:not(.active):hover {
   background-color: #F1F5F9;
   color: #1B3668;
+}
+
+/* Smooth horizontal scrolling for dense hospital tables on mobile/tablet */
+.overflow-x-auto {
+  -webkit-overflow-scrolling: touch;
 }
