@@ -204,7 +204,7 @@ function loadCostCategories() {
   try {
     const saved = JSON.parse(localStorage.getItem(CUSTOM_CAT_STORAGE_KEY));
     if (Array.isArray(saved) && saved.length > 0) return saved;
-  } catch (_) {}
+  } catch (_) { }
   return JSON.parse(JSON.stringify(DEFAULT_COST_CATEGORIES));
 }
 
@@ -251,7 +251,7 @@ function loadRelationalData() {
   try {
     cases = JSON.parse(localStorage.getItem(CASE_STORAGE_KEY)) || [];
     costs = JSON.parse(localStorage.getItem(COST_STORAGE_KEY)) || [];
-  } catch (_) {}
+  } catch (_) { }
   return { cases, costs };
 }
 
@@ -1292,27 +1292,42 @@ function stopBillProcessing() {
   ocrStopRequested = true;
 }
 
-// Convert PDF pages into high-res PNG Data URLs so Local AI (Qwen-VL) / OpenAI can read them
-async function convertPdfToPageImages(file, maxPages = 3) {
+// แปลงหน้า PDF เป็นรูปภาพ JPEG (image/jpeg) + ดึงข้อความใน PDF ช่วยให้ Local AI (LM Studio) อ่านแม่นยำและไม่ติดขนาดไฟล์ใหญ่
+async function convertPdfToPagesPayload(file, maxPages = 3) {
   if (typeof pdfjsLib === 'undefined') {
-    throw new Error('ไม่พบไลบรารี pdf.js สำหรับแปลงไฟล์ PDF');
+    throw new Error('ไม่พบไลบรารี pdf.js กรุณารีเฟรชหน้าเว็บ (Ctrl + Shift + R)');
   }
   const arrayBuffer = await file.arrayBuffer();
-  const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+  const loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(arrayBuffer) });
+  const pdf = await loadingTask.promise;
   const numPages = Math.min(pdf.numPages, maxPages);
-  const pageDataUrls = [];
+  const pages = [];
 
   for (let p = 1; p <= numPages; p++) {
     const page = await pdf.getPage(p);
-    const viewport = page.getViewport({ scale: 2.0 });
+    const viewport = page.getViewport({ scale: 1.8 });
     const canvas = document.createElement('canvas');
     const ctx = canvas.getContext('2d');
     canvas.width = viewport.width;
     canvas.height = viewport.height;
+
+    // เติมพื้นหลังสีขาวป้องกัน PDF พื้นหลังโปร่งใสกลายเป็นสีดำตอนแปลงเป็น JPEG
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
     await page.render({ canvasContext: ctx, viewport }).promise;
-    pageDataUrls.push(canvas.toDataURL('image/png'));
+    const jpegDataUrl = canvas.toDataURL('image/jpeg', 0.92);
+
+    // ดึง Text Layer ในหน้า PDF แนบไปด้วย (ถ้ามี) เพื่อลดโอกาสอ่านตัวเลขเพี้ยน
+    let extractedText = '';
+    try {
+      const textContent = await page.getTextContent();
+      extractedText = textContent.items.map(it => it.str).join(' ').trim();
+    } catch (_) { }
+
+    pages.push({ imageDataUrl: jpegDataUrl, extractedText });
   }
-  return pageDataUrls;
+  return pages;
 }
 
 function fileToDataUrl(file) {
@@ -1324,15 +1339,16 @@ function fileToDataUrl(file) {
   });
 }
 
-async function callVisionAiOnImage(cfg, imageDataUrl) {
+async function callVisionAiOnImage(cfg, imageDataUrl, hintText = '') {
   const promptText =
     'คุณคือผู้เชี่ยวชาญอ่านบิลและเอกสารค่ารักษาพยาบาลของโรงพยาบาล อ่านเอกสารนี้แล้วตอบกลับเป็น JSON Object เท่านั้น (ห้ามมีข้อความอื่น): ' +
-    '{"invoice_no":"เลขที่บิล","bill_date":"YYYY-MM-DD","hn":"รหัสHNถ้ามี","patient_name":"ชื่อผู้ป่วยถ้ามี","description":"สรุปรายการค่าใช้จ่าย","total_amount":0}';
+    '{"invoice_no":"เลขที่บิล","bill_date":"YYYY-MM-DD","hn":"รหัสHNถ้ามี","patient_name":"ชื่อผู้ป่วยถ้ามี","description":"สรุปรายการค่าใช้จ่าย","total_amount":0}' +
+    (hintText ? `\n\nข้อความที่สกัดได้จากเอกสารเพื่อใช้อ้างอิง:\n${hintText.slice(0, 2000)}` : '');
 
   if (cfg.provider === 'gemini') {
     if (!cfg.apiKey) throw new Error('กรุณาใส่ Gemini API Key ในเมนูตั้งค่า AI');
     const base64Data = imageDataUrl.split(',')[1];
-    const mimeType = imageDataUrl.split(';')[0].split(':')[1] || 'image/png';
+    const mimeType = imageDataUrl.split(';')[0].split(':')[1] || 'image/jpeg';
     const model = cfg.model || 'gemini-2.5-flash';
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(cfg.apiKey)}`;
     const res = await fetch(url, {
@@ -1399,16 +1415,19 @@ async function processBillWithAI() {
 
       statusEl.innerHTML = `<span class="text-blue-600 animate-pulse">กำลังแปลงและอ่านไฟล์ที่ ${i + 1}/${ocrSelectedFiles.length} (${escapeHtml(f.name)}) ด้วย ${escapeHtml(providerLabel)}...</span>`;
 
-      const pageImages = isPdf ? await convertPdfToPageImages(f, 3) : [await fileToDataUrl(f)];
+      const pagesPayload = isPdf
+        ? await convertPdfToPagesPayload(f, 3)
+        : [{ imageDataUrl: await fileToDataUrl(f), extractedText: '' }];
 
-      for (let pIdx = 0; pIdx < pageImages.length; pIdx++) {
+      for (let pIdx = 0; pIdx < pagesPayload.length; pIdx++) {
         if (ocrStopRequested) break;
-        const rawText = await callVisionAiOnImage(cfg, pageImages[pIdx]);
+        const { imageDataUrl, extractedText } = pagesPayload[pIdx];
+        const rawText = await callVisionAiOnImage(cfg, imageDataUrl, extractedText);
         const cleaned = rawText.replace(/```(?:json)?/gi, '').replace(/```/g, '').trim();
         const jsonStr = cleaned.match(/\{[\s\S]*\}/)?.[0] || '{}';
         const parsed = JSON.parse(jsonStr);
 
-        const pageSuffix = pageImages.length > 1 ? ` (หน้า ${pIdx + 1})` : '';
+        const pageSuffix = pagesPayload.length > 1 ? ` (หน้า ${pIdx + 1})` : '';
         stagedOcrBills.push({
           caseId: targetCid,
           date: parsed.bill_date || todayStr,
@@ -1690,7 +1709,7 @@ function getAiConfig() {
   try {
     const saved = JSON.parse(localStorage.getItem(API_CONFIG_STORAGE) || 'null');
     if (saved && saved.provider) return saved;
-  } catch (_) {}
+  } catch (_) { }
   return { ...DEFAULT_LOCAL_AI_CONFIG };
 }
 
