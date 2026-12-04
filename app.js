@@ -1628,11 +1628,13 @@ function clearOcrStaging() {
 function saveAllOcrRecords() {
   if (!stagedOcrBills.length) return;
   let autoOffset = 1;
+  const newlyCreatedCases = [];
+  const newlyCreatedCosts = [];
 
   stagedOcrBills.forEach((b, idx) => {
     const cid = (b.caseId || '').trim().toUpperCase() || generateNextCaseId(autoOffset++);
     if (!caseLogs.some(c => c.caseId === cid)) {
-      caseLogs.unshift({
+      const newCase = {
         caseId: cid,
         date: b.date || todayStr,
         hn: b.hn || '',
@@ -1652,10 +1654,12 @@ function saveAllOcrRecords() {
         owner: b.owner || 'หัวหน้าหน่วยงานที่เกี่ยวข้อง',
         hubOwner: classifyBillToHub(b),
         source: 'AI Bill OCR'
-      });
+      };
+      caseLogs.unshift(newCase);
+      newlyCreatedCases.push(newCase);
     }
 
-    costDetails.push({
+    const newCost = {
       costId: `COST-${cid}-${Date.now()}-${idx + 1}`,
       caseId: cid,
       category: b.category || '1. Medical Cost',
@@ -1665,16 +1669,19 @@ function saveAllOcrRecords() {
       amount: parseAmount(b.total),
       approvalStatus: 'รออนุมัติ',
       note: b.desc || ''
-    });
+    };
+    costDetails.push(newCost);
+    newlyCreatedCosts.push(newCost);
   });
 
   saveRelationalAndRender();
-  triggerOutlookToast(`บันทึกข้อมูล OCR จำนวน ${stagedOcrBills.length} รายการเข้าสู่ Case & Cost Hub เรียบร้อยแล้ว`);
+  pushSyncActionToSheet({ action: 'batch_upsert_v4', cases: newlyCreatedCases, costItems: newlyCreatedCosts });
+  triggerOutlookToast(`บันทึกข้อมูล OCR จำนวน ${stagedOcrBills.length} รายการเข้าสู่ Case & Cost Hub และ Google Sheets เรียบร้อยแล้ว`);
   stagedOcrBills = [];
   renderOcrStagingTable();
 }
 
-
+// ==================== EXCEL TEMPLATE & IMPORT (V.4 RELATIONAL) ====================
 function downloadExcelTemplate() {
   const templateData = [
     {
@@ -1791,9 +1798,12 @@ function handleExcelUpload(event) {
 
 function commitExcelBatch() {
   if (!stagedExcelRows.length) return;
+  const newlyCreatedCases = [];
+  const newlyCreatedCosts = [];
+
   stagedExcelRows.forEach((r, idx) => {
     if (!caseLogs.some(c => c.caseId === r.caseId)) {
-      caseLogs.unshift({
+      const newCase = {
         caseId: r.caseId,
         date: r.date,
         hn: r.hn,
@@ -1813,9 +1823,11 @@ function commitExcelBatch() {
         owner: 'หัวหน้าหน่วยงานที่เกี่ยวข้อง',
         hubOwner: classifyBillToHub(r),
         source: 'Excel Batch'
-      });
+      };
+      caseLogs.unshift(newCase);
+      newlyCreatedCases.push(newCase);
     }
-    costDetails.push({
+    const newCost = {
       costId: `COST-${r.caseId}-${Date.now()}-${idx + 1}`,
       caseId: r.caseId,
       category: r.category,
@@ -1825,11 +1837,14 @@ function commitExcelBatch() {
       amount: r.amount,
       approvalStatus: r.approvalStatus,
       note: r.note
-    });
+    };
+    costDetails.push(newCost);
+    newlyCreatedCosts.push(newCost);
   });
 
   saveRelationalAndRender();
-  triggerOutlookToast(`นำเข้าข้อมูล Excel จำนวน ${stagedExcelRows.length} รายการเรียบร้อยแล้ว`);
+  pushSyncActionToSheet({ action: 'batch_upsert_v4', cases: newlyCreatedCases, costItems: newlyCreatedCosts });
+  triggerOutlookToast(`นำเข้าข้อมูล Excel จำนวน ${stagedExcelRows.length} รายการเข้าสู่ Google Sheets เรียบร้อยแล้ว`);
   stagedExcelRows = [];
   document.getElementById('excelStagingArea').classList.add('hidden');
 }
