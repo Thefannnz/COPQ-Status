@@ -1,7 +1,6 @@
 // ==================== COPQ STATUS — INPUT DATA HUB (path3.3 / v3.4 + Google Sheets Sync) ====================
-const APP_BRANCH_PATH = 'path3.3';
-const APP_VERSION_LABEL = 'v3.4 (Cloud Sync)';
-
+const APP_BRANCH_PATH = 'v.3.3';
+const APP_VERSION_LABEL = 'v.3.3 (Cloud Sync)';
 if (typeof lucide !== 'undefined') {
   lucide.createIcons();
 }
