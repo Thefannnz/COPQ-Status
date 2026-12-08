@@ -205,7 +205,7 @@ function loadCostCategories() {
   try {
     const saved = JSON.parse(localStorage.getItem(CUSTOM_CAT_STORAGE_KEY));
     if (Array.isArray(saved) && saved.length > 0) return saved;
-  } catch (_) {}
+  } catch (_) { }
   return JSON.parse(JSON.stringify(DEFAULT_COST_CATEGORIES));
 }
 
@@ -286,7 +286,7 @@ function loadRelationalData() {
   try {
     cases = JSON.parse(localStorage.getItem(CASE_STORAGE_KEY)) || [];
     costs = JSON.parse(localStorage.getItem(COST_STORAGE_KEY)) || [];
-  } catch (_) {}
+  } catch (_) { }
   return { cases, costs };
 }
 
@@ -1476,8 +1476,8 @@ function stopBillProcessing() {
   ocrStopRequested = true;
 }
 
-// ย่อขนาดภาพให้ความกว้าง/สูงสูงสุดไม่เกิน 1024px และบันทึกเป็น JPEG คุณภาพ 0.85 เพื่อลด prompt_tokens ให้ LM Studio ประมวลผลไวขึ้น 4-5 เท่า
-function resizeImageDataUrl(dataUrl, maxSize = 1536, quality = 0.85) {
+// ย่อขนาดภาพให้ความกว้าง/สูงสูงสุดไม่เกิน 1024px และบันทึกเป็น JPEG คุณภาพ 0.80 เพื่อลด prompt_tokens ให้ LM Studio ประมวลผลไวขึ้น 4-5 เท่า
+function resizeImageDataUrl(dataUrl, maxSize = 1280, quality = 0.80) {
   return new Promise((resolve) => {
     const img = new Image();
     img.onload = () => {
@@ -1519,7 +1519,7 @@ async function convertPdfToPagesPayload(file, maxPages = 1) {
     const page = await pdf.getPage(p);
     const baseViewport = page.getViewport({ scale: 1.0 });
     const maxDim = Math.max(baseViewport.width, baseViewport.height);
-    const scale = maxDim > 0 ? Math.min(2.0, 1536 / maxDim) : 1.0;
+    const scale = maxDim > 0 ? Math.min(2.0, 1280 / maxDim) : 1.0;
     const viewport = page.getViewport({ scale });
 
     const canvas = document.createElement('canvas');
@@ -1531,13 +1531,13 @@ async function convertPdfToPagesPayload(file, maxPages = 1) {
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
     await page.render({ canvasContext: ctx, viewport }).promise;
-    const jpegDataUrl = canvas.toDataURL('image/jpeg', 0.85);
+    const jpegDataUrl = canvas.toDataURL('image/jpeg', 0.80);
 
     let extractedText = '';
     try {
       const textContent = await page.getTextContent();
       extractedText = textContent.items.map(it => it.str).join(' ').trim();
-    } catch (_) {}
+    } catch (_) { }
 
     pages.push({ imageDataUrl: jpegDataUrl, extractedText });
   }
@@ -1548,7 +1548,7 @@ function fileToDataUrl(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = async e => {
-      const resized = await resizeImageDataUrl(e.target.result, 1536, 0.85);
+      const resized = await resizeImageDataUrl(e.target.result, 1280, 0.80);
       resolve(resized);
     };
     reader.onerror = reject;
@@ -1976,7 +1976,7 @@ function getAiConfig() {
   try {
     const saved = JSON.parse(localStorage.getItem(API_CONFIG_STORAGE) || 'null');
     if (saved && saved.provider) return saved;
-  } catch (_) {}
+  } catch (_) { }
   return { ...DEFAULT_LOCAL_AI_CONFIG };
 }
 
