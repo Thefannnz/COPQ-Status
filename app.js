@@ -1477,7 +1477,7 @@ function stopBillProcessing() {
 }
 
 // ย่อขนาดภาพให้ความกว้าง/สูงสูงสุดไม่เกิน 1024px และบันทึกเป็น JPEG คุณภาพ 0.85 เพื่อลด prompt_tokens ให้ LM Studio ประมวลผลไวขึ้น 4-5 เท่า
-function resizeImageDataUrl(dataUrl, maxSize = 1024, quality = 0.85) {
+function resizeImageDataUrl(dataUrl, maxSize = 1536, quality = 0.85) {
   return new Promise((resolve) => {
     const img = new Image();
     img.onload = () => {
@@ -1519,7 +1519,7 @@ async function convertPdfToPagesPayload(file, maxPages = 1) {
     const page = await pdf.getPage(p);
     const baseViewport = page.getViewport({ scale: 1.0 });
     const maxDim = Math.max(baseViewport.width, baseViewport.height);
-    const scale = maxDim > 0 ? Math.min(1.5, 1024 / maxDim) : 1.0;
+    const scale = maxDim > 0 ? Math.min(2.0, 1536 / maxDim) : 1.0;
     const viewport = page.getViewport({ scale });
 
     const canvas = document.createElement('canvas');
@@ -1548,7 +1548,7 @@ function fileToDataUrl(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = async e => {
-      const resized = await resizeImageDataUrl(e.target.result, 1024, 0.85);
+      const resized = await resizeImageDataUrl(e.target.result, 1536, 0.85);
       resolve(resized);
     };
     reader.onerror = reject;
@@ -1650,7 +1650,7 @@ async function processBillWithAI() {
   ocrStopRequested = false;
   stopBtn?.classList.remove('hidden');
 
-  const targetCid = document.getElementById('ocrTargetCaseId')?.value.trim().toUpperCase() || generateNextCaseId(1);
+  const manualTargetCid = (document.getElementById('ocrTargetCaseId')?.value || '').trim().toUpperCase();
   const defaultCat = document.getElementById('ocrDefaultCategory')?.value || costCategories[0].name;
   const catObj = getCategoryObjByName(defaultCat);
   const providerLabel = PROVIDER_DEFAULTS[cfg.provider]?.label || cfg.provider;
@@ -1660,6 +1660,7 @@ async function processBillWithAI() {
       if (ocrStopRequested) break;
       const f = ocrSelectedFiles[i];
       const isPdf = f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf');
+      const fileCaseId = manualTargetCid || generateNextCaseId(stagedOcrBills.length + 1);
 
       statusEl.innerHTML = `<span class="text-blue-600 animate-pulse">กำลังย่อภาพและอ่านไฟล์ที่ ${i + 1}/${ocrSelectedFiles.length} (${escapeHtml(f.name)}) ด้วย ${escapeHtml(providerLabel)}...</span>`;
 
@@ -1675,7 +1676,7 @@ async function processBillWithAI() {
 
         const pageSuffix = pagesPayload.length > 1 ? ` (หน้า ${pIdx + 1})` : '';
         stagedOcrBills.push({
-          caseId: targetCid,
+          caseId: fileCaseId,
           date: parsed.bill_date || todayStr,
           hn: parsed.hn || '',
           patientName: parsed.patient_name || '',
@@ -1742,6 +1743,7 @@ function renderOcrStagingTable() {
         <td class="px-2 py-2"><input type="text" value="${escapeHtml(b.caseId)}" onchange="stagedOcrBills[${idx}].caseId=this.value" class="w-full px-2 py-1 border rounded font-bold text-[#1B3668]" /></td>
         <td class="px-2 py-2"><input type="date" value="${escapeHtml(b.date)}" onchange="stagedOcrBills[${idx}].date=this.value" class="w-full px-2 py-1 border rounded" /></td>
         <td class="px-2 py-2"><input type="text" value="${escapeHtml(b.hn || '')}" onchange="stagedOcrBills[${idx}].hn=this.value" class="w-full px-2 py-1 border rounded" /></td>
+        <td class="px-2 py-2"><input type="text" value="${escapeHtml(b.patientName || '')}" onchange="stagedOcrBills[${idx}].patientName=this.value" placeholder="ชื่อผู้ป่วย" class="w-full px-2 py-1 border rounded" /></td>
         <td class="px-2 py-2">
           <select onchange="stagedOcrBills[${idx}].hubOwner=this.value" class="w-full px-2 py-1 border rounded font-semibold">
             <option value="RM" ${b.hubOwner === 'RM' ? 'selected' : ''}>RM</option>
@@ -1775,7 +1777,7 @@ function addEmptyOcrRow() {
   const catObj = getCategoryObjByName(defaultCat);
   stagedOcrBills.push({
     caseId: document.getElementById('ocrTargetCaseId')?.value.trim().toUpperCase() || generateNextCaseId(stagedOcrBills.length + 1),
-    date: todayStr, hn: '', hubOwner: 'RM',
+    date: todayStr, hn: '', patientName: '', hubOwner: 'RM',
     dept: document.getElementById('ocrDefaultDept')?.value || DEPT_OPTIONS[0],
     category: defaultCat, subItem: catObj?.subItems?.[0] || '',
     impactType: document.getElementById('ocrDefaultImpactType')?.value || 'Actual Cost',
