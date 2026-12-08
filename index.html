@@ -32,7 +32,7 @@
             <h1 class="text-base sm:text-xl font-bold tracking-tight">COPQ Status — Input Data Hub</h1>
             <span id="appVersionBadge"
               class="text-[11px] font-semibold bg-amber-400/20 text-amber-200 border border-amber-300/40 px-2 py-0.5 rounded-full">
-              Branch: v4.1 • Case &amp; Cost Relational
+              Branch: v.4.1.2 • Case &amp; Cost Relational
             </span>
           </div>
           <p class="text-[11px] sm:text-xs text-blue-200">ระบบบันทึกข้อมูล 2 ส่วนเชื่อมด้วย Case ID (1 Case Log + Multi
@@ -651,7 +651,7 @@
         </div>
       </div>
 
-      <!-- Filter Bar: Hub Scope + View Switcher (Part 1 Case Log vs Part 2 Cost Detail) -->
+      <!-- Filter Bar: Hub Scope + Date Sort + View Switcher (Part 1 Case Log vs Part 2 Cost Detail) -->
       <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
         <div class="flex flex-wrap items-center gap-1.5">
           <button id="tabHubAll" type="button" onclick="setActiveHubFilter('ALL')"
@@ -666,6 +666,24 @@
             class="px-3 py-1.5 text-xs font-medium rounded-lg bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 transition">
             2. Quality Center (QC)
           </button>
+
+          <!-- Sort วันที่เข้า Hub -->
+          <div class="flex items-center gap-1.5 ml-0 sm:ml-2 pl-0 sm:pl-2 sm:border-l border-slate-200">
+            <label for="hubDateSortSelect" class="text-[11px] font-semibold text-slate-600 whitespace-nowrap">เรียงวันที่:</label>
+            <select id="hubDateSortSelect" onchange="setHubDateSort(this.value)"
+              class="px-2 py-1 text-xs font-medium border border-slate-300 rounded-lg bg-white text-[#1B3668]">
+              <option value="DEFAULT">ลำดับที่เพิ่มเข้า Hub (ล่าสุดก่อน)</option>
+              <option value="DATE_DESC">วันที่: ใหม่ → เก่า (ล่าสุดขึ้นก่อน)</option>
+              <option value="DATE_ASC">วันที่: เก่า → ใหม่ (เก่าสุดขึ้นก่อน)</option>
+            </select>
+            <input type="date" id="hubFilterDateInput" onchange="setHubFilterDate(this.value)"
+              title="กรองเฉพาะวันที่ที่เลือก"
+              class="px-2 py-1 text-xs border border-slate-300 rounded-lg bg-white text-slate-700" />
+            <button type="button" id="btnClearHubDate" onclick="clearHubDateFilter()"
+              class="hidden px-2 py-1 text-[11px] bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-md">
+              ล้างวันที่
+            </button>
+          </div>
         </div>
 
         <!-- View Mode Toggle -->

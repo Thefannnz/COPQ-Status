@@ -1,6 +1,6 @@
 // ==================== COPQ STATUS — INPUT DATA HUB (v4.2 Separate Notify/Export & Granular Delete) ====================
-const APP_BRANCH_PATH = 'v4.2';
-const APP_VERSION_LABEL = 'v4.2 • Case & Cost Relational';
+const APP_BRANCH_PATH = 'v.4.1.2';
+const APP_VERSION_LABEL = 'v.4.1.2 • Case & Cost Relational';
 
 if (typeof lucide !== 'undefined') {
   lucide.createIcons();
@@ -193,6 +193,8 @@ const DEPT_OPTIONS = [
 
 let activeHubFilter = 'ALL';
 let activeHubViewMode = 'CASE';
+let hubDateSortOrder = 'DEFAULT';
+let hubFilterExactDate = '';
 let lockedPortalHub = null;
 let expandedCaseIds = new Set();
 
@@ -857,12 +859,50 @@ function resetCostCategoriesToDefault() {
 }
 
 // ==================== CENTRAL HUB RENDERING & GRANULAR DELETE ====================
+function setHubDateSort(order) {
+  hubDateSortOrder = order || 'DEFAULT';
+  renderHubAllViews();
+}
+
+function setHubFilterDate(dateVal) {
+  hubFilterExactDate = (dateVal || '').trim();
+  const clearBtn = document.getElementById('btnClearHubDate');
+  if (clearBtn) {
+    if (hubFilterExactDate) clearBtn.classList.remove('hidden');
+    else clearBtn.classList.add('hidden');
+  }
+  renderHubAllViews();
+}
+
+function clearHubDateFilter() {
+  hubFilterExactDate = '';
+  const inp = document.getElementById('hubFilterDateInput');
+  if (inp) inp.value = '';
+  const clearBtn = document.getElementById('btnClearHubDate');
+  if (clearBtn) clearBtn.classList.add('hidden');
+  renderHubAllViews();
+}
+
+function applyHubDateFilterAndSort(list) {
+  let result = [...list];
+  if (hubFilterExactDate) {
+    result = result.filter(c => String(c.date || '').trim() === hubFilterExactDate);
+  }
+  if (hubDateSortOrder === 'DATE_DESC') {
+    result.sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+  } else if (hubDateSortOrder === 'DATE_ASC') {
+    result.sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
+  }
+  return result;
+}
+
 function getScopedCases() {
   const currentFilter = lockedPortalHub || activeHubFilter;
-  return caseLogs.filter(c => {
+  const filtered = caseLogs.filter(c => {
     const hub = classifyBillToHub(c);
     return currentFilter === 'ALL' ? true : hub === currentFilter;
   });
+  return applyHubDateFilterAndSort(filtered);
 }
 
 function toggleExpandCase(caseId) {
@@ -1085,8 +1125,18 @@ function renderHubCostTable(scopedCosts, scopedCases) {
     return;
   }
 
+  const caseOrderMap = new Map(scopedCases.map((c, idx) => [c.caseId, idx]));
+  const sortedCosts = [...scopedCosts].sort((a, b) => {
+    if (hubDateSortOrder === 'DATE_DESC') {
+      return String(b.costDate || '').localeCompare(String(a.costDate || ''));
+    } else if (hubDateSortOrder === 'DATE_ASC') {
+      return String(a.costDate || '').localeCompare(String(b.costDate || ''));
+    }
+    return (caseOrderMap.get(a.caseId) ?? 9999) - (caseOrderMap.get(b.caseId) ?? 9999);
+  });
+
   const caseMap = new Map(scopedCases.map(c => [c.caseId, c]));
-  tbody.innerHTML = scopedCosts.map((item, idx) => {
+  tbody.innerHTML = sortedCosts.map((item, idx) => {
     const parent = caseMap.get(item.caseId) || {};
     return `
       <tr class="hover:bg-slate-50">
@@ -1197,7 +1247,7 @@ async function sendHubNotificationOnly(targetHub) {
     return;
   }
 
-  const hubCases = caseLogs.filter(c => classifyBillToHub(c) === targetHub);
+  const hubCases = applyHubDateFilterAndSort(caseLogs.filter(c => classifyBillToHub(c) === targetHub));
   if (!hubCases.length) {
     alert(`ยังไม่มีข้อมูลเคสในกลุ่ม ${hubFullName} สำหรับส่งแจ้งเตือน`);
     return;
@@ -1269,7 +1319,7 @@ async function sendHubNotificationOnly(targetHub) {
 
 // 2. กลุ่ม Export แยกเฉพาะ RM หรือ QC (เลือกได้ทั้ง Excel และ CSV)
 function exportHubFile(targetHub, format) {
-  const hubCases = caseLogs.filter(c => classifyBillToHub(c) === targetHub);
+  const hubCases = applyHubDateFilterAndSort(caseLogs.filter(c => classifyBillToHub(c) === targetHub));
   if (!hubCases.length) {
     alert(`ยังไม่มีข้อมูลในกลุ่ม ${targetHub === 'RM' ? '1. Risk Management (RM)' : '2. Quality Center (QC)'} สำหรับ Export`);
     return;
@@ -1426,7 +1476,36 @@ function stopBillProcessing() {
   ocrStopRequested = true;
 }
 
-async function convertPdfToPagesPayload(file, maxPages = 3) {
+// ย่อขนาดภาพให้ความกว้าง/สูงสูงสุดไม่เกิน 1024px และบันทึกเป็น JPEG คุณภาพ 0.85 เพื่อลด prompt_tokens ให้ LM Studio ประมวลผลไวขึ้น 4-5 เท่า
+function resizeImageDataUrl(dataUrl, maxSize = 1024, quality = 0.85) {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      let { width, height } = img;
+      if (width > maxSize || height > maxSize) {
+        if (width >= height) {
+          height = Math.round((height * maxSize) / width);
+          width = maxSize;
+        } else {
+          width = Math.round((width * maxSize) / height);
+          height = maxSize;
+        }
+      }
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(0, 0, width, height);
+      ctx.drawImage(img, 0, 0, width, height);
+      resolve(canvas.toDataURL('image/jpeg', quality));
+    };
+    img.onerror = () => resolve(dataUrl);
+    img.src = dataUrl;
+  });
+}
+
+async function convertPdfToPagesPayload(file, maxPages = 1) {
   if (typeof pdfjsLib === 'undefined') {
     throw new Error('ไม่พบไลบรารี pdf.js กรุณารีเฟรชหน้าเว็บ (Ctrl + Shift + R)');
   }
@@ -1438,17 +1517,21 @@ async function convertPdfToPagesPayload(file, maxPages = 3) {
 
   for (let p = 1; p <= numPages; p++) {
     const page = await pdf.getPage(p);
-    const viewport = page.getViewport({ scale: 1.8 });
+    const baseViewport = page.getViewport({ scale: 1.0 });
+    const maxDim = Math.max(baseViewport.width, baseViewport.height);
+    const scale = maxDim > 0 ? Math.min(1.5, 1024 / maxDim) : 1.0;
+    const viewport = page.getViewport({ scale });
+
     const canvas = document.createElement('canvas');
     const ctx = canvas.getContext('2d');
-    canvas.width = viewport.width;
-    canvas.height = viewport.height;
+    canvas.width = Math.round(viewport.width);
+    canvas.height = Math.round(viewport.height);
 
     ctx.fillStyle = '#FFFFFF';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
     await page.render({ canvasContext: ctx, viewport }).promise;
-    const jpegDataUrl = canvas.toDataURL('image/jpeg', 0.92);
+    const jpegDataUrl = canvas.toDataURL('image/jpeg', 0.85);
 
     let extractedText = '';
     try {
@@ -1464,17 +1547,51 @@ async function convertPdfToPagesPayload(file, maxPages = 3) {
 function fileToDataUrl(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onload = e => resolve(e.target.result);
+    reader.onload = async e => {
+      const resized = await resizeImageDataUrl(e.target.result, 1024, 0.85);
+      resolve(resized);
+    };
     reader.onerror = reject;
     reader.readAsDataURL(file);
   });
 }
 
+function safeParseAiJson(rawText) {
+  const cleaned = String(rawText || '').replace(/```(?:json)?/gi, '').replace(/```/g, '').trim();
+  const match = cleaned.match(/\{[\s\S]*\}/);
+  if (!match) {
+    return { invoice_no: '', bill_date: todayStr, hn: '', patient_name: '', description: cleaned.slice(0, 120), total_amount: 0 };
+  }
+
+  let jsonStr = match[0]
+    .replace(/,\s*([}\]])/g, '$1')
+    .replace(/([{,]\s*)([a-zA-Z0-9_]+)\s*:/g, '$1"$2":')
+    .replace(/:\s*'([^']*)'/g, ': "$1"');
+
+  try {
+    return JSON.parse(jsonStr);
+  } catch (_) {
+    const pickStr = (key) => {
+      const m = cleaned.match(new RegExp(`["']?${key}["']?\s*:\s*["']([^"'\n}]*)["']`, 'i'));
+      return m ? m[1].trim() : '';
+    };
+    const amtMatch = cleaned.match(/["']?total_amount["']?\s*:\s*["']?([0-9,.]+)["']?/i);
+    return {
+      invoice_no: pickStr('invoice_no'),
+      bill_date: pickStr('bill_date') || todayStr,
+      hn: pickStr('hn'),
+      patient_name: pickStr('patient_name'),
+      description: pickStr('description') || 'รายการจากเอกสารบิล',
+      total_amount: amtMatch ? parseAmount(amtMatch[1]) : 0
+    };
+  }
+}
+
 async function callVisionAiOnImage(cfg, imageDataUrl, hintText = '') {
   const promptText =
-    'คุณคือผู้เชี่ยวชาญอ่านบิลและเอกสารค่ารักษาพยาบาลของโรงพยาบาล อ่านเอกสารนี้แล้วตอบกลับเป็น JSON Object เท่านั้น (ห้ามมีข้อความอื่น): ' +
-    '{"invoice_no":"เลขที่บิล","bill_date":"YYYY-MM-DD","hn":"รหัสHNถ้ามี","patient_name":"ชื่อผู้ป่วยถ้ามี","description":"สรุปรายการค่าใช้จ่าย","total_amount":0}' +
-    (hintText ? `\n\nข้อความที่สกัดได้จากเอกสารเพื่อใช้อ้างอิง:\n${hintText.slice(0, 2000)}` : '');
+    'อ่านบิลโรงพยาบาลนี้แล้วตอบเป็น JSON บรรทัดเดียวเท่านั้น ห้ามมีข้อความอื่น: ' +
+    '{"invoice_no":"","bill_date":"YYYY-MM-DD","hn":"","patient_name":"","description":"","total_amount":0}' +
+    (hintText ? `\nข้อความในเอกสาร:\n${hintText.slice(0, 1500)}` : '');
 
   if (cfg.provider === 'gemini') {
     if (!cfg.apiKey) throw new Error('กรุณาใส่ Gemini API Key ในเมนูตั้งค่า AI');
@@ -1508,7 +1625,8 @@ async function callVisionAiOnImage(cfg, imageDataUrl, hintText = '') {
     headers,
     body: JSON.stringify({
       model: cfg.model || PROVIDER_DEFAULTS[cfg.provider]?.defaultModel || 'qwen2.5-vl-3b-instruct',
-      temperature: 0.1,
+      temperature: 0.0,
+      max_tokens: 350,
       messages: [{
         role: 'user',
         content: [
@@ -1543,19 +1661,17 @@ async function processBillWithAI() {
       const f = ocrSelectedFiles[i];
       const isPdf = f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf');
 
-      statusEl.innerHTML = `<span class="text-blue-600 animate-pulse">กำลังแปลงและอ่านไฟล์ที่ ${i + 1}/${ocrSelectedFiles.length} (${escapeHtml(f.name)}) ด้วย ${escapeHtml(providerLabel)}...</span>`;
+      statusEl.innerHTML = `<span class="text-blue-600 animate-pulse">กำลังย่อภาพและอ่านไฟล์ที่ ${i + 1}/${ocrSelectedFiles.length} (${escapeHtml(f.name)}) ด้วย ${escapeHtml(providerLabel)}...</span>`;
 
       const pagesPayload = isPdf
-        ? await convertPdfToPagesPayload(f, 3)
+        ? await convertPdfToPagesPayload(f, 1)
         : [{ imageDataUrl: await fileToDataUrl(f), extractedText: '' }];
 
       for (let pIdx = 0; pIdx < pagesPayload.length; pIdx++) {
         if (ocrStopRequested) break;
         const { imageDataUrl, extractedText } = pagesPayload[pIdx];
         const rawText = await callVisionAiOnImage(cfg, imageDataUrl, extractedText);
-        const cleaned = rawText.replace(/```(?:json)?/gi, '').replace(/```/g, '').trim();
-        const jsonStr = cleaned.match(/\{[\s\S]*\}/)?.[0] || '{}';
-        const parsed = JSON.parse(jsonStr);
+        const parsed = safeParseAiJson(rawText);
 
         const pageSuffix = pagesPayload.length > 1 ? ` (หน้า ${pIdx + 1})` : '';
         stagedOcrBills.push({
