@@ -92,10 +92,10 @@ const FINANCIAL_IMPACT_TYPES = [
 ];
 
 const APPROVAL_STATUS_OPTIONS = [
-  { value: 'รอจัดทำ', label: '1.รอจัดทำ' },
-  { value: 'รออนุมัติ', label: '2.รออนุมัติ' },
-  { value: 'เสร็จสิ้น', label: '3.เสร็จสิ้น' },
-  { value: 'ไม่สำเร็จ', label: '4.ไม่สำเร็จ' }
+  { value: 'รอจัดทำ', label: 'รอจัดทำ' },
+  { value: 'รออนุมัติ', label: 'รออนุมัติ' },
+  { value: 'เสร็จสิ้น', label: 'เสร็จสิ้น' },
+  { value: 'ไม่สำเร็จ', label: 'ไม่สำเร็จ' }
 ];
 
 function normalizeApprovalStatus(status) {
