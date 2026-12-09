@@ -1,6 +1,6 @@
 // ==================== COPQ STATUS — INPUT DATA HUB (v4.2 Separate Notify/Export & Granular Delete) ====================
-const APP_BRANCH_PATH = 'v.4.1.2';
-const APP_VERSION_LABEL = 'v.4.1.2 • Case & Cost Relational';
+const APP_BRANCH_PATH = 'v.4.1.3';
+const APP_VERSION_LABEL = 'v.4.1.3 • Case & Cost Relational';
 
 if (typeof lucide !== 'undefined') {
   lucide.createIcons();
@@ -90,6 +90,33 @@ const FINANCIAL_IMPACT_TYPES = [
   { value: 'Discount / Revenue Loss', label: '2. ส่วนลด/รายได้ที่ลดลง (Discount/Loss)' },
   { value: 'Estimated / Opportunity Cost', label: '3. ต้นทุนประมาณการ/เสียโอกาส (Estimated)' }
 ];
+
+const APPROVAL_STATUS_OPTIONS = [
+  { value: 'รอจัดทำ', label: '1.รอจัดทำ' },
+  { value: 'รออนุมัติ', label: '2.รออนุมัติ' },
+  { value: 'เสร็จสิ้น', label: '3.เสร็จสิ้น' },
+  { value: 'ไม่สำเร็จ', label: '4.ไม่สำเร็จ' }
+];
+
+function normalizeApprovalStatus(status) {
+  const s = String(status || '').trim();
+  if (!s || s === 'รอจัดทำ' || s === '1.รอจัดทำ' || s === '1. รอจัดทำ') return 'รอจัดทำ';
+  if (s === 'รออนุมัติ' || s === '2.รออนุมัติ' || s === '2. รออนุมัติ') return 'รออนุมัติ';
+  if (s === 'เสร็จสิ้น' || s === '3.เสร็จสิ้น' || s === '3. เสร็จสิ้น' || s === 'อนุมัติแล้ว' || s === 'สำเร็จ') return 'เสร็จสิ้น';
+  if (s === 'ไม่สำเร็จ' || s === '4.ไม่สำเร็จ' || s === '4. ไม่สำเร็จ' || s === 'ยกเลิก') return 'ไม่สำเร็จ';
+  return 'รอจัดทำ';
+}
+
+function isExcludedApprovalStatus(status) {
+  return normalizeApprovalStatus(status) === 'ไม่สำเร็จ';
+}
+
+function buildApprovalStatusOptionsHtml(currentStatus) {
+  const normalized = normalizeApprovalStatus(currentStatus);
+  return APPROVAL_STATUS_OPTIONS.map(opt =>
+    `<option value="${opt.value}" ${normalized === opt.value ? 'selected' : ''}>${opt.label}</option>`
+  ).join('');
+}
 
 const PROVIDER_DEFAULTS = {
   local_qwen: {
@@ -487,7 +514,7 @@ function resetManualCaseForm() {
       impactType: 'Actual Cost',
       costDate: todayStr,
       amount: 0,
-      approvalStatus: 'รออนุมัติ',
+      approvalStatus: 'รอจัดทำ',
       note: ''
     }
   ];
@@ -502,7 +529,7 @@ function addManualCostLine(prefill = null) {
     impactType: defaultCat.defaultImpact || 'Actual Cost',
     costDate: document.getElementById('manDate')?.value || todayStr,
     amount: 0,
-    approvalStatus: 'รออนุมัติ',
+    approvalStatus: 'รอจัดทำ',
     note: ''
   });
   renderDraftCostLines();
@@ -582,9 +609,7 @@ function renderDraftCostLines() {
         <td class="px-2 py-2">
           <select onchange="updateDraftCostLine(${idx}, 'approvalStatus', this.value)"
             class="w-full px-2 py-1.5 text-xs border border-slate-300 rounded bg-white">
-            <option value="รออนุมัติ" ${line.approvalStatus === 'รออนุมัติ' ? 'selected' : ''}>รออนุมัติ</option>
-            <option value="อนุมัติแล้ว" ${line.approvalStatus === 'อนุมัติแล้ว' ? 'selected' : ''}>อนุมัติแล้ว</option>
-            <option value="ยกเลิก" ${line.approvalStatus === 'ยกเลิก' ? 'selected' : ''}>ยกเลิก</option>
+            ${buildApprovalStatusOptionsHtml(line.approvalStatus)}
           </select>
         </td>
         <td class="px-2 py-2">
@@ -607,7 +632,7 @@ function renderDraftCostLines() {
 function updateDraftCostSummary() {
   let actual = 0, discount = 0, estimated = 0;
   draftCostLines.forEach(line => {
-    if (line.approvalStatus === 'ยกเลิก') return;
+    if (isExcludedApprovalStatus(line.approvalStatus)) return;
     const amt = parseAmount(line.amount);
     if (line.impactType === 'Discount / Revenue Loss') discount += amt;
     else if (line.impactType === 'Estimated / Opportunity Cost') estimated += amt;
@@ -640,7 +665,7 @@ function loadSampleCaseV4() {
   document.getElementById('manOwner').value = 'หัวหน้ากลุ่มงานศัลยกรรม';
   document.getElementById('manDesc').value = 'ผู้ป่วยมีภาวะแทรกซ้อนหลังหัตถการ จำเป็นต้องดูแลรักษาเพิ่มเติมและมอบส่วนลดค่าบริการพร้อมกระเช้าเยี่ยม';
   document.getElementById('manImprovement').value = 'ทบทวน Pre-op Checklist และแนวทางเฝ้าระวังหลังผ่าตัด 24 ชม. แรก';
-  document.getElementById('manNote').value = `เคสตัวอย่าง ${nextSampleId} (สถานะเริ่มต้น: รออนุมัติทั้งหมด)`;
+  document.getElementById('manNote').value = `เคสตัวอย่าง ${nextSampleId} (สถานะเริ่มต้น: รอจัดทำทั้งหมด)`;
 
   draftCostLines = [
     {
@@ -649,7 +674,7 @@ function loadSampleCaseV4() {
       impactType: 'Actual Cost',
       costDate: todayStr,
       amount: 13440,
-      approvalStatus: 'รออนุมัติ',
+      approvalStatus: 'รอจัดทำ',
       note: 'ต้นทุนเวชภัณฑ์และหัตถการแก้ไขเพิ่มเติม'
     },
     {
@@ -658,7 +683,7 @@ function loadSampleCaseV4() {
       impactType: 'Discount / Revenue Loss',
       costDate: todayStr,
       amount: 3000,
-      approvalStatus: 'รออนุมัติ',
+      approvalStatus: 'รอจัดทำ',
       note: 'ส่วนลดค่าห้องและค่าบริการทางการแพทย์'
     },
     {
@@ -667,12 +692,12 @@ function loadSampleCaseV4() {
       impactType: 'Actual Cost',
       costDate: todayStr,
       amount: 1000,
-      approvalStatus: 'รออนุมัติ',
+      approvalStatus: 'รอจัดทำ',
       note: 'Service Recovery มอบกระเช้าเยี่ยมผู้ป่วย'
     }
   ];
   renderDraftCostLines();
-  triggerOutlookToast(`เติมตัวอย่าง ${nextSampleId} (รออนุมัติทั้งหมด) ลงฟอร์มแล้ว — กดปุ่ม "บันทึกเคสและรายการค่าใช้จ่ายเข้าสู่ Hub" ด้านล่างเพื่อบันทึก`);
+  triggerOutlookToast(`เติมตัวอย่าง ${nextSampleId} (รอจัดทำทั้งหมด) ลงฟอร์มแล้ว — กดปุ่ม "บันทึกเคสและรายการค่าใช้จ่ายเข้าสู่ Hub" ด้านล่างเพื่อบันทึก`);
 }
 
 async function saveManualCaseV4(e) {
@@ -722,7 +747,7 @@ async function saveManualCaseV4(e) {
     impactType: line.impactType || 'Actual Cost',
     costDate: line.costDate || caseObj.date,
     amount: parseAmount(line.amount),
-    approvalStatus: line.approvalStatus || 'รออนุมัติ',
+    approvalStatus: normalizeApprovalStatus(line.approvalStatus),
     note: line.note || ''
   }));
 
@@ -741,7 +766,7 @@ function openAddCostModal(caseId) {
   document.getElementById('modalTargetCaseIdLabel').textContent = caseId;
   document.getElementById('modalCostDate').value = todayStr;
   document.getElementById('modalCostAmount').value = '';
-  document.getElementById('modalCostStatus').value = 'รออนุมัติ';
+  document.getElementById('modalCostStatus').value = 'รอจัดทำ';
   document.getElementById('modalCostNote').value = '';
   populateCategorySelects();
   document.getElementById('addCostToCaseModal').classList.remove('hidden');
@@ -774,7 +799,7 @@ async function submitAddCostToCase(e) {
     impactType: document.getElementById('modalCostImpact').value,
     costDate: document.getElementById('modalCostDate').value || todayStr,
     amount: parseAmount(document.getElementById('modalCostAmount').value),
-    approvalStatus: document.getElementById('modalCostStatus').value || 'รออนุมัติ',
+    approvalStatus: document.getElementById('modalCostStatus').value || 'รอจัดทำ',
     note: document.getElementById('modalCostNote').value.trim()
   };
 
@@ -960,7 +985,7 @@ function renderHubAllViews() {
 
   let actualTotal = 0, discountTotal = 0, estimatedTotal = 0;
   scopedCosts.forEach(item => {
-    if (item.approvalStatus === 'ยกเลิก') return;
+    if (isExcludedApprovalStatus(item.approvalStatus)) return;
     const amt = parseAmount(item.amount);
     if (item.impactType === 'Discount / Revenue Loss') discountTotal += amt;
     else if (item.impactType === 'Estimated / Opportunity Cost') estimatedTotal += amt;
@@ -994,7 +1019,7 @@ function renderHubCaseTable(scopedCases) {
 
     let cActual = 0, cDiscount = 0, cEst = 0;
     caseCosts.forEach(item => {
-      if (item.approvalStatus === 'ยกเลิก') return;
+      if (isExcludedApprovalStatus(item.approvalStatus)) return;
       const amt = parseAmount(item.amount);
       if (item.impactType === 'Discount / Revenue Loss') cDiscount += amt;
       else if (item.impactType === 'Estimated / Opportunity Cost') cEst += amt;
@@ -1091,9 +1116,7 @@ function renderHubCaseTable(scopedCases) {
                     <td class="px-2.5 py-1.5 text-center">
                       <select onchange="updateCostLineStatus('${escapeHtml(item.costId)}', this.value)"
                         class="text-[11px] font-semibold border rounded px-2 py-0.5 ${getStatusBadgeClass(item.approvalStatus)}">
-                        <option value="รออนุมัติ" ${item.approvalStatus === 'รออนุมัติ' ? 'selected' : ''}>รออนุมัติ</option>
-                        <option value="อนุมัติแล้ว" ${item.approvalStatus === 'อนุมัติแล้ว' ? 'selected' : ''}>อนุมัติแล้ว</option>
-                        <option value="ยกเลิก" ${item.approvalStatus === 'ยกเลิก' ? 'selected' : ''}>ยกเลิก</option>
+                        ${buildApprovalStatusOptionsHtml(item.approvalStatus)}
                       </select>
                     </td>
                     <td class="px-2.5 py-1.5 text-slate-500">${escapeHtml(item.note || '-')}</td>
@@ -1154,9 +1177,7 @@ function renderHubCostTable(scopedCosts, scopedCases) {
         <td class="px-2.5 py-2 text-center">
           <select onchange="updateCostLineStatus('${escapeHtml(item.costId)}', this.value)"
             class="text-xs font-semibold border rounded-lg px-2 py-1 ${getStatusBadgeClass(item.approvalStatus)}">
-            <option value="รออนุมัติ" ${item.approvalStatus === 'รออนุมัติ' ? 'selected' : ''}>รออนุมัติ</option>
-            <option value="อนุมัติแล้ว" ${item.approvalStatus === 'อนุมัติแล้ว' ? 'selected' : ''}>อนุมัติแล้ว</option>
-            <option value="ยกเลิก" ${item.approvalStatus === 'ยกเลิก' ? 'selected' : ''}>ยกเลิก</option>
+            ${buildApprovalStatusOptionsHtml(item.approvalStatus)}
           </select>
         </td>
         <td class="px-2.5 py-2 text-slate-600">${escapeHtml(item.note || '-')}</td>
@@ -1178,13 +1199,17 @@ function getImpactBadgeClass(impact) {
 }
 
 function getStatusBadgeClass(status) {
-  if (status === 'อนุมัติแล้ว' || status === 'สำเร็จ') {
+  const normalized = normalizeApprovalStatus(status);
+  if (normalized === 'เสร็จสิ้น') {
     return 'bg-emerald-50 text-emerald-700 border-emerald-300';
   }
-  if (status === 'ยกเลิก') {
+  if (normalized === 'ไม่สำเร็จ') {
     return 'bg-red-50 text-[#AE232A] border-red-300';
   }
-  return 'bg-amber-50 text-amber-700 border-amber-300';
+  if (normalized === 'รออนุมัติ') {
+    return 'bg-amber-50 text-amber-700 border-amber-300';
+  }
+  return 'bg-slate-100 text-slate-700 border-slate-300';
 }
 
 function formatBaht(num) {
@@ -1256,15 +1281,18 @@ async function sendHubNotificationOnly(targetHub) {
   const hubCaseIds = new Set(hubCases.map(c => c.caseId));
   const hubCosts = costDetails.filter(item => hubCaseIds.has(item.caseId));
 
-  let actual = 0, discount = 0, est = 0, pendingCount = 0;
+  let actual = 0, discount = 0, est = 0, prepareCount = 0, pendingApprovalCount = 0;
   hubCosts.forEach(item => {
-    if (item.approvalStatus === 'ยกเลิก') return;
-    if (item.approvalStatus === 'รออนุมัติ') pendingCount++;
+    const normStatus = normalizeApprovalStatus(item.approvalStatus);
+    if (normStatus === 'ไม่สำเร็จ') return;
+    if (normStatus === 'รอจัดทำ') prepareCount++;
+    if (normStatus === 'รออนุมัติ') pendingApprovalCount++;
     const amt = parseAmount(item.amount);
     if (item.impactType === 'Discount / Revenue Loss') discount += amt;
     else if (item.impactType === 'Estimated / Opportunity Cost') est += amt;
     else actual += amt;
   });
+  const pendingCount = prepareCount + pendingApprovalCount;
 
   const baseUrl = window.location.href.split('?')[0].split('#')[0];
   const portalLink = `${baseUrl}?hub=${targetHub.toLowerCase()}`;
@@ -1283,13 +1311,13 @@ async function sendHubNotificationOnly(targetHub) {
     action: 'send_notification_only',
     targetHub,
     email: recipientEmails,
-    subject: `[แจ้งเตือน COPQ] สรุปเคสฝ่าย ${hubFullName} (${hubCases.length} เคส | รออนุมัติ ${pendingCount} รายการ | จ่ายจริง ${formatBaht(actual)})`,
+    subject: `[แจ้งเตือน COPQ] สรุปเคสฝ่าย ${hubFullName} (${hubCases.length} เคส | รอดำเนินการ ${pendingCount} รายการ | จ่ายจริง ${formatBaht(actual)})`,
     message: `
       <div style="font-family: Tahoma, sans-serif; color: #1e293b; line-height: 1.6;">
         <h3 style="color: #1B3668; margin-bottom: 6px;">เรียนผู้รับผิดชอบฝ่าย ${hubFullName}</h3>
         <p>ระบบ <b>COPQ Status Hub</b> ขอแจ้งสรุปรายการเคสและค่าใช้จ่ายที่รอดำเนินการตรวจสอบ/อนุมัติ:</p>
         <ul>
-          <li><b>จำนวนเคสทั้งหมด:</b> ${hubCases.length} เคส (${hubCosts.length} รายการค่าใช้จ่าย | รออนุมัติ ${pendingCount} รายการ)</li>
+          <li><b>จำนวนเคสทั้งหมด:</b> ${hubCases.length} เคส (${hubCosts.length} รายการค่าใช้จ่าย | รอจัดทำ ${prepareCount} | รออนุมัติ ${pendingApprovalCount} รายการ)</li>
           <li><b>ต้นทุนจ่ายจริง (Actual Cost):</b> ${formatBaht(actual)}</li>
           <li><b>ส่วนลด/รายได้ที่ลดลง (Discount/Loss):</b> ${formatBaht(discount)}</li>
           <li><b>ต้นทุนประมาณการ/เสียโอกาส (Estimated):</b> ${formatBaht(est)}</li>
@@ -1818,7 +1846,7 @@ async function saveAllOcrRecords() {
       costId: `COST-${cid}-${Date.now()}-${idx + 1}`, caseId: cid,
       category: b.category || '1. Medical Cost', subItem: b.subItem || 'ค่ารักษาเพิ่มเติม',
       impactType: b.impactType || 'Actual Cost', costDate: b.date || todayStr,
-      amount: parseAmount(b.total), approvalStatus: 'รออนุมัติ', note: b.desc || ''
+      amount: parseAmount(b.total), approvalStatus: 'รอจัดทำ', note: b.desc || ''
     };
     costDetails.push(newCost);
     newlyCreatedCosts.push(newCost);
@@ -1826,7 +1854,7 @@ async function saveAllOcrRecords() {
 
   saveRelationalAndRender();
   await pushSyncActionToSheet({ action: 'batch_upsert_v4', cases: newlyCreatedCases, costItems: newlyCreatedCosts });
-  triggerOutlookToast(`บันทึกข้อมูล OCR จำนวน ${stagedOcrBills.length} รายการ (สถานะ: รออนุมัติทั้งหมด) เข้าสู่ Hub และ Google Sheets เรียบร้อยแล้ว`);
+  triggerOutlookToast(`บันทึกข้อมูล OCR จำนวน ${stagedOcrBills.length} รายการ (สถานะ: รอจัดทำทั้งหมด) เข้าสู่ Hub และ Google Sheets เรียบร้อยแล้ว`);
   stagedOcrBills = [];
   renderOcrStagingTable();
 }
@@ -1835,8 +1863,8 @@ async function saveAllOcrRecords() {
 function downloadExcelTemplate() {
   const sampleCid = generateNextCaseId(1);
   const templateData = [
-    { Case_ID: sampleCid, Date: todayStr, HN: '01-26-008492', EN_VN: 'E01-26-119204', Patient_Name: 'นายสมชาย ใจดี', Occ_No: 'OCC-2026-108', Com_No: 'COM-2026-024', Occurrence_Level: 'Level E (อันตรายชั่วคราว)', Complaint_Level: 'Level 2 (ปานกลาง)', System_Work: 'Surgery & Anesthesia / ผ่าตัด', Department: 'OR - ห้องผ่าตัด', Topic: 'ทำหัตถการแก้ไขซ้ำ', Error: 'Treatment / Procedure error', Detail: 'ภาวะแทรกซ้อนหลังผ่าตัด', Improvement: 'ทบทวน Pre-op Checklist', Cost_Category: '1. Medical Cost', Cost_SubItem: 'ค่ารักษาเพิ่มเติม', Financial_Impact: 'Actual Cost', Amount_THB: 13440, Approval_Status: 'รออนุมัติ', Note: 'ต้นทุนจ่ายจริง' },
-    { Case_ID: sampleCid, Date: todayStr, HN: '01-26-008492', EN_VN: 'E01-26-119204', Patient_Name: 'นายสมชาย ใจดี', Occ_No: 'OCC-2026-108', Com_No: 'COM-2026-024', Occurrence_Level: 'Level E (อันตรายชั่วคราว)', Complaint_Level: 'Level 2 (ปานกลาง)', System_Work: 'Surgery & Anesthesia / ผ่าตัด', Department: 'OR - ห้องผ่าตัด', Topic: 'ทำหัตถการแก้ไขซ้ำ', Error: 'Treatment / Procedure error', Detail: 'ภาวะแทรกซ้อนหลังผ่าตัด', Improvement: 'ทบทวน Pre-op Checklist', Cost_Category: '2. Discount / Waiver', Cost_SubItem: 'ส่วนลดค่าบริการ', Financial_Impact: 'Discount / Revenue Loss', Amount_THB: 3000, Approval_Status: 'รออนุมัติ', Note: 'ส่วนลดค่าบริการ' }
+    { Case_ID: sampleCid, Date: todayStr, HN: '01-26-008492', EN_VN: 'E01-26-119204', Patient_Name: 'นายสมชาย ใจดี', Occ_No: 'OCC-2026-108', Com_No: 'COM-2026-024', Occurrence_Level: 'Level E (อันตรายชั่วคราว)', Complaint_Level: 'Level 2 (ปานกลาง)', System_Work: 'Surgery & Anesthesia / ผ่าตัด', Department: 'OR - ห้องผ่าตัด', Topic: 'ทำหัตถการแก้ไขซ้ำ', Error: 'Treatment / Procedure error', Detail: 'ภาวะแทรกซ้อนหลังผ่าตัด', Improvement: 'ทบทวน Pre-op Checklist', Cost_Category: '1. Medical Cost', Cost_SubItem: 'ค่ารักษาเพิ่มเติม', Financial_Impact: 'Actual Cost', Amount_THB: 13440, Approval_Status: 'รอจัดทำ', Note: 'ต้นทุนจ่ายจริง' },
+    { Case_ID: sampleCid, Date: todayStr, HN: '01-26-008492', EN_VN: 'E01-26-119204', Patient_Name: 'นายสมชาย ใจดี', Occ_No: 'OCC-2026-108', Com_No: 'COM-2026-024', Occurrence_Level: 'Level E (อันตรายชั่วคราว)', Complaint_Level: 'Level 2 (ปานกลาง)', System_Work: 'Surgery & Anesthesia / ผ่าตัด', Department: 'OR - ห้องผ่าตัด', Topic: 'ทำหัตถการแก้ไขซ้ำ', Error: 'Treatment / Procedure error', Detail: 'ภาวะแทรกซ้อนหลังผ่าตัด', Improvement: 'ทบทวน Pre-op Checklist', Cost_Category: '2. Discount / Waiver', Cost_SubItem: 'ส่วนลดค่าบริการ', Financial_Impact: 'Discount / Revenue Loss', Amount_THB: 3000, Approval_Status: 'รอจัดทำ', Note: 'ส่วนลดค่าบริการ' }
   ];
   const ws = XLSX.utils.json_to_sheet(templateData);
   const wb = XLSX.utils.book_new();
@@ -1882,7 +1910,9 @@ function handleExcelUpload(event) {
         category: row['Cost_Category'] || '1. Medical Cost', subItem: row['Cost_SubItem'] || 'ค่ารักษาเพิ่มเติม',
         impactType: row['Financial_Impact'] || 'Actual Cost',
         amount: parseAmount(row['Amount_THB'] ?? row['จำนวนเงิน'] ?? 0),
-        approvalStatus: 'รออนุมัติ',
+        approvalStatus: (row['Approval_Status'] || row['สถานะการอนุมัติ'])
+          ? normalizeApprovalStatus(row['Approval_Status'] || row['สถานะการอนุมัติ'])
+          : 'รอจัดทำ',
         note: row['Note'] || row['หมายเหตุ'] || ''
       };
     });
@@ -1933,7 +1963,7 @@ async function commitExcelBatch() {
     const newCost = {
       costId: `COST-${r.caseId}-${Date.now()}-${idx + 1}`, caseId: r.caseId,
       category: r.category, subItem: r.subItem, impactType: r.impactType,
-      costDate: r.date, amount: r.amount, approvalStatus: 'รออนุมัติ', note: r.note
+      costDate: r.date, amount: r.amount, approvalStatus: normalizeApprovalStatus(r.approvalStatus), note: r.note
     };
     costDetails.push(newCost);
     newlyCreatedCosts.push(newCost);
@@ -1941,7 +1971,7 @@ async function commitExcelBatch() {
 
   saveRelationalAndRender();
   await pushSyncActionToSheet({ action: 'batch_upsert_v4', cases: newlyCreatedCases, costItems: newlyCreatedCosts });
-  triggerOutlookToast(`นำเข้าข้อมูล Excel จำนวน ${stagedExcelRows.length} รายการ (สถานะ: รออนุมัติทั้งหมด) เข้าสู่ Google Sheets เรียบร้อยแล้ว`);
+  triggerOutlookToast(`นำเข้าข้อมูล Excel จำนวน ${stagedExcelRows.length} รายการ (สถานะ: รอจัดทำทั้งหมด) เข้าสู่ Google Sheets เรียบร้อยแล้ว`);
   stagedExcelRows = [];
   document.getElementById('excelStagingArea').classList.add('hidden');
 }
