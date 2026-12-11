@@ -1,6 +1,6 @@
 // ==================== COPQ STATUS — INPUT DATA HUB (v4.2 Separate Notify/Export & Granular Delete) ====================
-const APP_BRANCH_PATH = 'v.4.1.3';
-const APP_VERSION_LABEL = 'v.4.1.3 • Case & Cost Relational';
+const APP_BRANCH_PATH = 'v.4.1.4';
+const APP_VERSION_LABEL = 'v.4.1.4 • Case & Cost Relational';
 
 if (typeof lucide !== 'undefined') {
   lucide.createIcons();
@@ -224,6 +224,7 @@ let hubDateSortOrder = 'DEFAULT';
 let hubFilterExactDate = '';
 let lockedPortalHub = null;
 let expandedCaseIds = new Set();
+let selectedHubCaseIds = new Set();
 
 const todayStr = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().split('T')[0];
 
@@ -965,6 +966,7 @@ async function deleteCaseById(caseId) {
   caseLogs = caseLogs.filter(c => c.caseId !== caseId);
   costDetails = costDetails.filter(x => x.caseId !== caseId);
   expandedCaseIds.delete(caseId);
+  selectedHubCaseIds.delete(caseId);
   saveRelationalAndRender();
   await pushSyncActionToSheet({ action: 'delete_case', caseId });
   triggerOutlookToast(`ลบเคส ${caseId} เรียบร้อยแล้ว (เคสถัดไปจะรันต่อที่ ${generateNextCaseId(1)})`);
@@ -978,8 +980,60 @@ async function changeCaseHub(caseId, newHub) {
   await pushSyncActionToSheet({ action: 'update_case_hub', caseId, hubOwner: newHub });
 }
 
+function toggleSelectHubCase(caseId, isChecked) {
+  if (isChecked) selectedHubCaseIds.add(caseId);
+  else selectedHubCaseIds.delete(caseId);
+  renderHubAllViews();
+}
+
+function toggleSelectAllHubCases(isChecked) {
+  const scopedCases = getScopedCases();
+  scopedCases.forEach(c => {
+    if (isChecked) selectedHubCaseIds.add(c.caseId);
+    else selectedHubCaseIds.delete(c.caseId);
+  });
+  renderHubAllViews();
+}
+
+function clearHubSelection() {
+  selectedHubCaseIds.clear();
+  renderHubAllViews();
+}
+
+function updateHubSelectionUI(scopedCases) {
+  const validCaseIds = new Set(caseLogs.map(c => c.caseId));
+  for (const cid of Array.from(selectedHubCaseIds)) {
+    if (!validCaseIds.has(cid)) selectedHubCaseIds.delete(cid);
+  }
+
+  const bar = document.getElementById('hubSelectionBar');
+  const countEl = document.getElementById('hubSelectedCount');
+  if (bar && countEl) {
+    if (selectedHubCaseIds.size > 0) {
+      bar.classList.remove('hidden');
+      bar.classList.add('inline-flex');
+      countEl.textContent = selectedHubCaseIds.size;
+    } else {
+      bar.classList.add('hidden');
+      bar.classList.remove('inline-flex');
+      countEl.textContent = '0';
+    }
+  }
+
+  const allChecked = scopedCases.length > 0 && scopedCases.every(c => selectedHubCaseIds.has(c.caseId));
+  const someChecked = scopedCases.some(c => selectedHubCaseIds.has(c.caseId));
+  ['hubSelectAllCasesCheckbox', 'hubSelectAllCostsCheckbox'].forEach(id => {
+    const cb = document.getElementById(id);
+    if (cb) {
+      cb.checked = allChecked;
+      cb.indeterminate = !allChecked && someChecked;
+    }
+  });
+}
+
 function renderHubAllViews() {
   const scopedCases = getScopedCases();
+  updateHubSelectionUI(scopedCases);
   const scopedCaseIds = new Set(scopedCases.map(c => c.caseId));
   const scopedCosts = costDetails.filter(item => scopedCaseIds.has(item.caseId));
 
@@ -1008,7 +1062,7 @@ function renderHubCaseTable(scopedCases) {
   if (!tbody) return;
 
   if (!scopedCases.length) {
-    tbody.innerHTML = `<tr><td colspan="10" class="px-4 py-8 text-center text-slate-400">ยังไม่มีข้อมูลเคสในมุมมองนี้ (เคสถัดไปจะรันต่อจากลำดับล่าสุด: ${escapeHtml(generateNextCaseId(1))})</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="11" class="px-4 py-8 text-center text-slate-400">ยังไม่มีข้อมูลเคสในมุมมองนี้ (เคสถัดไปจะรันต่อจากลำดับล่าสุด: ${escapeHtml(generateNextCaseId(1))})</td></tr>`;
     return;
   }
 
@@ -1026,8 +1080,13 @@ function renderHubCaseTable(scopedCases) {
       else cActual += amt;
     });
 
+    const isSelected = selectedHubCaseIds.has(c.caseId);
     const mainRow = `
-      <tr class="hover:bg-slate-50 transition align-top">
+      <tr class="${isSelected ? 'bg-blue-50/70' : 'hover:bg-slate-50'} transition align-top">
+        <td class="px-2 py-2.5 text-center">
+          <input type="checkbox" ${isSelected ? 'checked' : ''} onchange="toggleSelectHubCase('${escapeHtml(c.caseId)}', this.checked)"
+            class="w-3.5 h-3.5 rounded accent-[#AE232A] cursor-pointer" title="เลือกเคส ${escapeHtml(c.caseId)}" />
+        </td>
         <td class="px-2.5 py-2.5 text-center font-semibold text-slate-500">${idx + 1}</td>
         <td class="px-2.5 py-2.5 whitespace-nowrap">
           <div class="font-bold text-[#1B3668] text-sm">${escapeHtml(c.caseId)}</div>
@@ -1087,7 +1146,7 @@ function renderHubCaseTable(scopedCases) {
 
     const subRows = isExpanded ? `
       <tr class="bg-slate-50/90">
-        <td colspan="10" class="px-4 py-3 border-b border-slate-200">
+        <td colspan="11" class="px-4 py-3 border-b border-slate-200">
           <div class="text-[11px] font-bold text-[#1B3668] mb-2">รายการค่าใช้จ่ายภายใต้ Case ID: ${escapeHtml(c.caseId)}</div>
           <div class="overflow-x-auto border border-slate-200 rounded-lg bg-white">
             <table class="min-w-full divide-y divide-slate-200 text-[11px]">
@@ -1144,7 +1203,7 @@ function renderHubCostTable(scopedCosts, scopedCases) {
   if (!tbody) return;
 
   if (!scopedCosts.length) {
-    tbody.innerHTML = `<tr><td colspan="11" class="px-4 py-8 text-center text-slate-400">ยังไม่มีรายการค่าใช้จ่าย</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="12" class="px-4 py-8 text-center text-slate-400">ยังไม่มีรายการค่าใช้จ่าย</td></tr>`;
     return;
   }
 
@@ -1161,8 +1220,13 @@ function renderHubCostTable(scopedCosts, scopedCases) {
   const caseMap = new Map(scopedCases.map(c => [c.caseId, c]));
   tbody.innerHTML = sortedCosts.map((item, idx) => {
     const parent = caseMap.get(item.caseId) || {};
+    const isSelected = selectedHubCaseIds.has(item.caseId);
     return `
-      <tr class="hover:bg-slate-50">
+      <tr class="${isSelected ? 'bg-blue-50/70' : 'hover:bg-slate-50'}">
+        <td class="px-2 py-2 text-center">
+          <input type="checkbox" ${isSelected ? 'checked' : ''} onchange="toggleSelectHubCase('${escapeHtml(item.caseId)}', this.checked)"
+            class="w-3.5 h-3.5 rounded accent-[#AE232A] cursor-pointer" title="เลือกเคส ${escapeHtml(item.caseId)}" />
+        </td>
         <td class="px-2.5 py-2 text-center font-semibold text-slate-500">${idx + 1}</td>
         <td class="px-2.5 py-2 font-bold text-[#1B3668] whitespace-nowrap">${escapeHtml(item.caseId)}</td>
         <td class="px-2.5 py-2 whitespace-nowrap">${escapeHtml(item.costDate)}</td>
@@ -1272,9 +1336,16 @@ async function sendHubNotificationOnly(targetHub) {
     return;
   }
 
-  const hubCases = applyHubDateFilterAndSort(caseLogs.filter(c => classifyBillToHub(c) === targetHub));
+  const hasSelection = selectedHubCaseIds.size > 0;
+  const hubCases = applyHubDateFilterAndSort(
+    caseLogs.filter(c => classifyBillToHub(c) === targetHub && (!hasSelection || selectedHubCaseIds.has(c.caseId)))
+  );
   if (!hubCases.length) {
-    alert(`ยังไม่มีข้อมูลเคสในกลุ่ม ${hubFullName} สำหรับส่งแจ้งเตือน`);
+    alert(
+      hasSelection
+        ? `ไม่พบข้อมูลเคสที่คุณเลือกไว้ในกลุ่ม ${hubFullName} (กรุณาตรวจสอบว่าเคสที่เลือกอยู่ในฝ่าย ${targetHub} หรือล้างการเลือกเพื่อส่งทั้งหมด)`
+        : `ยังไม่มีข้อมูลเคสในกลุ่ม ${hubFullName} สำหรับส่งแจ้งเตือน`
+    );
     return;
   }
 
@@ -1345,44 +1416,57 @@ async function sendHubNotificationOnly(targetHub) {
   }
 }
 
-// 2. กลุ่ม Export แยกเฉพาะ RM หรือ QC (เลือกได้ทั้ง Excel และ CSV)
+// 2. กลุ่ม Export แยกเฉพาะ RM หรือ QC (เลือกได้ทั้ง Excel และ CSV — รองรับการส่งออกเฉพาะเคสที่ติ๊กเลือกใน Hub)
 function exportHubFile(targetHub, format) {
-  const hubCases = applyHubDateFilterAndSort(caseLogs.filter(c => classifyBillToHub(c) === targetHub));
+  const hasSelection = selectedHubCaseIds.size > 0;
+  const hubCases = applyHubDateFilterAndSort(
+    caseLogs.filter(c => classifyBillToHub(c) === targetHub && (!hasSelection || selectedHubCaseIds.has(c.caseId)))
+  );
   if (!hubCases.length) {
-    alert(`ยังไม่มีข้อมูลในกลุ่ม ${targetHub === 'RM' ? '1. Risk Management (RM)' : '2. Quality Center (QC)'} สำหรับ Export`);
+    const hubName = targetHub === 'RM' ? '1. Risk Management (RM)' : '2. Quality Center (QC)';
+    alert(
+      hasSelection
+        ? `ไม่พบข้อมูลเคสที่คุณเลือกไว้ในกลุ่ม ${hubName} สำหรับ Export`
+        : `ยังไม่มีข้อมูลในกลุ่ม ${hubName} สำหรับ Export`
+    );
     return;
   }
 
   const hubCaseIds = new Set(hubCases.map(c => c.caseId));
   const hubCosts = costDetails.filter(item => hubCaseIds.has(item.caseId));
+  const suffix = hasSelection ? '_Selected' : '';
 
   if (format === 'csv') {
-    downloadRelationalCsv(hubCases, hubCosts, `COPQ_${targetHub}_${todayStr}.csv`);
+    downloadRelationalCsv(hubCases, hubCosts, `COPQ_${targetHub}${suffix}_${todayStr}.csv`);
   } else {
-    downloadRelationalExcel(hubCases, hubCosts, `COPQ_${targetHub}_${todayStr}.xlsx`);
+    downloadRelationalExcel(hubCases, hubCosts, `COPQ_${targetHub}${suffix}_${todayStr}.xlsx`);
   }
 }
 
 function exportToExcel() {
-  const scopedCases = getScopedCases();
+  const hasSelection = selectedHubCaseIds.size > 0;
+  const scopedCases = getScopedCases().filter(c => !hasSelection || selectedHubCaseIds.has(c.caseId));
   if (!scopedCases.length) {
-    alert('ยังไม่มีข้อมูลสำหรับ Export');
+    alert(hasSelection ? 'ไม่พบข้อมูลเคสที่เลือกไว้ในมุมมองปัจจุบันสำหรับ Export' : 'ยังไม่มีข้อมูลสำหรับ Export');
     return;
   }
   const scopedIds = new Set(scopedCases.map(c => c.caseId));
   const scopedCosts = costDetails.filter(x => scopedIds.has(x.caseId));
-  downloadRelationalExcel(scopedCases, scopedCosts, `COPQ_Hub_All_${todayStr}.xlsx`);
+  const filePrefix = hasSelection ? 'COPQ_Hub_Selected' : 'COPQ_Hub_All';
+  downloadRelationalExcel(scopedCases, scopedCosts, `${filePrefix}_${todayStr}.xlsx`);
 }
 
 function exportToCSV() {
-  const scopedCases = getScopedCases();
+  const hasSelection = selectedHubCaseIds.size > 0;
+  const scopedCases = getScopedCases().filter(c => !hasSelection || selectedHubCaseIds.has(c.caseId));
   if (!scopedCases.length) {
-    alert('ยังไม่มีข้อมูลสำหรับ Export');
+    alert(hasSelection ? 'ไม่พบข้อมูลเคสที่เลือกไว้ในมุมมองปัจจุบันสำหรับ Export' : 'ยังไม่มีข้อมูลสำหรับ Export');
     return;
   }
   const scopedIds = new Set(scopedCases.map(c => c.caseId));
   const scopedCosts = costDetails.filter(x => scopedIds.has(x.caseId));
-  downloadRelationalCsv(scopedCases, scopedCosts, `COPQ_PowerBI_All_${todayStr}.csv`);
+  const filePrefix = hasSelection ? 'COPQ_PowerBI_Selected' : 'COPQ_PowerBI_All';
+  downloadRelationalCsv(scopedCases, scopedCosts, `${filePrefix}_${todayStr}.csv`);
 }
 
 function downloadRelationalExcel(casesList, costsList, fileName) {
@@ -1452,6 +1536,7 @@ async function clearAllRecords() {
   if (confirm(`ต้องการล้างข้อมูลทั้งหมดในหน้า Hub ใช่หรือไม่?\n(ระบบจะจำลำดับ Case ID ล่าสุดไว้ รอบถัดไปจะรันต่อที่ ${nextIdAfterClear} อัตโนมัติ)`)) {
     caseLogs = [];
     costDetails = [];
+    selectedHubCaseIds.clear();
     saveRelationalAndRender();
     await pushSyncActionToSheet({ action: 'clear' });
     triggerOutlookToast(`ล้างตารางใน Hub เรียบร้อยแล้ว — เคสถัดไปจะรันต่อที่ ${nextIdAfterClear}`);
@@ -1486,18 +1571,39 @@ function handleOcrFile(event) {
   }
 
   document.getElementById('btnRunAi').disabled = false;
+  const clearBtn = document.getElementById('btnClearOcrFiles');
+  if (clearBtn) clearBtn.disabled = false;
   document.getElementById('ocrExtractStatus').textContent = `พร้อมวิเคราะห์ ${ocrSelectedFiles.length} ไฟล์`;
 }
 
 function removeSelectedOcrFile(idx) {
   ocrSelectedFiles.splice(idx, 1);
   if (!ocrSelectedFiles.length) {
-    document.getElementById('ocrFileListBox').classList.add('hidden');
-    document.getElementById('btnRunAi').disabled = true;
-    document.getElementById('ocrExtractStatus').textContent = '';
+    clearAllOcrFiles();
   } else {
     handleOcrFile({ target: { files: [] } });
   }
+}
+
+function clearAllOcrFiles() {
+  ocrSelectedFiles = [];
+  const fileInput = document.getElementById('ocrFileInput');
+  if (fileInput) fileInput.value = '';
+  const listBox = document.getElementById('ocrFileListBox');
+  if (listBox) {
+    listBox.innerHTML = '';
+    listBox.classList.add('hidden');
+  }
+  const previewBox = document.getElementById('ocrPreviewBox');
+  if (previewBox) {
+    previewBox.innerHTML = '<span class="text-xs text-slate-400">ตัวอย่างไฟล์ที่อัปโหลดจะแสดงที่นี่</span>';
+  }
+  const runBtn = document.getElementById('btnRunAi');
+  if (runBtn) runBtn.disabled = true;
+  const clearBtn = document.getElementById('btnClearOcrFiles');
+  if (clearBtn) clearBtn.disabled = true;
+  const statusEl = document.getElementById('ocrExtractStatus');
+  if (statusEl) statusEl.textContent = '';
 }
 
 function stopBillProcessing() {
