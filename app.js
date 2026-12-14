@@ -1,6 +1,6 @@
 // ==================== COPQ STATUS — INPUT DATA HUB (v4.2 Separate Notify/Export & Granular Delete) ====================
-const APP_BRANCH_PATH = 'v.4.1.4';
-const APP_VERSION_LABEL = 'v.4.1.4 • Case & Cost Relational';
+const APP_BRANCH_PATH = 'v.4.1.5';
+const APP_VERSION_LABEL = 'v.4.1.5 • Case & Cost Relational';
 
 if (typeof lucide !== 'undefined') {
   lucide.createIcons();
@@ -1809,6 +1809,7 @@ async function processBillWithAI() {
         }
         const { imageDataUrl, extractedText } = pagesPayload[pIdx];
         const rawText = await callVisionAiOnImage(cfg, imageDataUrl, extractedText);
+        const parsed = safeParseAiJson(rawText);
 
         const pageSuffix = pagesPayload.length > 1 ? ` (หน้า ${pIdx + 1})` : '';
         stagedOcrBills.push({
