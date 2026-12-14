@@ -1,6 +1,6 @@
 // ==================== COPQ STATUS — INPUT DATA HUB (v4.2 Separate Notify/Export & Granular Delete) ====================
-const APP_BRANCH_PATH = 'v.4.1.6';
-const APP_VERSION_LABEL = 'v.4.1.6 • Case & Cost Relational';
+const APP_BRANCH_PATH = 'v.4.1.7';
+const APP_VERSION_LABEL = 'v.4.1.7 • Case & Cost Relational';
 
 if (typeof lucide !== 'undefined') {
   lucide.createIcons();
@@ -1692,19 +1692,49 @@ function fileToDataUrl(file) {
 
 let stagedOcrDocs = [];
 
-function safeParseAiJson(rawText) {
+function extractFinalTotalFromHintText(hintText) {
+  const txt = String(hintText || '');
+  if (!txt) return 0;
+  const patterns = [
+    /(?:รวมทั้งหมด|รวมเงินทั้งสิ้น|จำนวนเงินสุทธิ|ยอดเงินสุทธิ|ยอดรวมสุทธิ|รวมสุทธิ|Grand\s*Total|Net\s*Total|Total\s*Amount)[^0-9\n]{0,30}([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)/gi,
+    /จำนวนเงิน[\s\S]{0,120}?รวมทั้งหมด[^0-9\n]{0,25}([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)/gi
+  ];
+  let lastMatchedVal = 0;
+  for (const re of patterns) {
+    let m;
+    while ((m = re.exec(txt)) !== null) {
+      const val = parseAmount(m[1]);
+      if (val > 0) lastMatchedVal = val;
+    }
+    if (lastMatchedVal > 0) return lastMatchedVal;
+  }
+  return 0;
+}
+
+function extractHnFromHintText(hintText) {
+  const txt = String(hintText || '');
+  if (!txt) return '';
+  const m = txt.match(/\bHN\s*[:.\-]?\s*([0-9]{1,4}-[0-9]{2}-[0-9]{4,8}|[0-9]{6,12})\b/i);
+  return m ? m[1].trim() : '';
+}
+
+function safeParseAiJson(rawText, hintText = '') {
   const cleaned = String(rawText || '').replace(/```(?:json)?/gi, '').replace(/```/g, '').trim();
   const match = cleaned.match(/\{[\s\S]*\}/);
+  const fallbackHintTotal = extractFinalTotalFromHintText(hintText);
+  const fallbackHn = extractHnFromHintText(hintText);
+
   if (!match) {
     return {
-      doc_type: 'document',
-      invoice_no: '',
+      doc_type: fallbackHintTotal > 0 ? 'bill' : 'document',
+      hn: fallbackHn,
+      ememo_no: '',
+      sap_ref: '',
       bill_date: todayStr,
-      hn: '',
-      patient_name: '',
+      line_items: [],
       description: cleaned.slice(0, 150) || 'เอกสารทั่วไป (ไม่ใช่บิลค่าใช้จ่าย)',
       important_info: cleaned.slice(0, 220),
-      total_amount: 0
+      total_amount: fallbackHintTotal
     };
   }
 
@@ -1716,46 +1746,57 @@ function safeParseAiJson(rawText) {
   try {
     const obj = JSON.parse(jsonStr);
     const rawType = String(obj.doc_type || '').toLowerCase().trim();
-    const amt = parseAmount(obj.total_amount);
-    const isBill = rawType === 'bill' || (rawType !== 'document' && amt > 0);
+    const aiTotal = parseAmount(obj.net_total ?? obj.grand_total ?? obj.total_amount);
+    const finalAmt = aiTotal > 0 ? aiTotal : fallbackHintTotal;
+    const isBill = rawType === 'bill' || (rawType !== 'document' && finalAmt > 0);
+    const itemsList = Array.isArray(obj.line_items)
+      ? obj.line_items.map(x => String(x || '').trim()).filter(Boolean)
+      : [];
+
     return {
       doc_type: isBill ? 'bill' : 'document',
-      invoice_no: obj.invoice_no || '',
+      hn: String(obj.hn || fallbackHn || '').trim(),
+      ememo_no: String(obj.ememo_no || obj.invoice_no || '').trim(),
+      sap_ref: String(obj.sap_ref || '').trim(),
       bill_date: obj.bill_date || todayStr,
-      hn: obj.hn || '',
-      patient_name: obj.patient_name || '',
-      description: obj.description || '',
+      line_items: itemsList,
+      description: obj.description || itemsList.join(', ') || '',
       important_info: obj.important_info || obj.summary || obj.description || '',
-      total_amount: isBill ? amt : 0
+      total_amount: isBill ? finalAmt : 0
     };
   } catch (_) {
     const pickStr = (key) => {
       const m = cleaned.match(new RegExp(`["']?${key}["']?\s*:\s*["']([^"'\n}]*)["']`, 'i'));
       return m ? m[1].trim() : '';
     };
-    const amtMatch = cleaned.match(/["']?total_amount["']?\s*:\s*["']?([0-9,.]+)["']?/i);
-    const amt = amtMatch ? parseAmount(amtMatch[1]) : 0;
+    const amtMatch = cleaned.match(/["']?(?:net_total|grand_total|total_amount)["']?\s*:\s*["']?([0-9,.]+)["']?/i);
+    const aiTotal = amtMatch ? parseAmount(amtMatch[1]) : 0;
+    const finalAmt = aiTotal > 0 ? aiTotal : fallbackHintTotal;
     const rawType = pickStr('doc_type').toLowerCase();
-    const isBill = rawType === 'bill' || (rawType !== 'document' && amt > 0);
+    const isBill = rawType === 'bill' || (rawType !== 'document' && finalAmt > 0);
     return {
       doc_type: isBill ? 'bill' : 'document',
-      invoice_no: pickStr('invoice_no'),
+      hn: pickStr('hn') || fallbackHn,
+      ememo_no: pickStr('ememo_no') || pickStr('invoice_no'),
+      sap_ref: pickStr('sap_ref'),
       bill_date: pickStr('bill_date') || todayStr,
-      hn: pickStr('hn'),
-      patient_name: pickStr('patient_name'),
+      line_items: [],
       description: pickStr('description') || 'รายการจากเอกสาร',
       important_info: pickStr('important_info') || pickStr('description') || '',
-      total_amount: isBill ? amt : 0
+      total_amount: isBill ? finalAmt : 0
     };
   }
 }
 
 async function callVisionAiOnImage(cfg, imageDataUrl, hintText = '') {
   const promptText =
-    'ตรวจสอบหน้าเอกสารโรงพยาบาลนี้ว่า "เป็นบิล/ใบเสร็จ/ใบแจ้งหนี้ที่มีรายการค่าใช้จ่าย" หรือ "เป็นเอกสารประกอบอื่นๆ ที่ไม่ใช่บิล" (เช่น ใบปะหน้า, ใบรับรองแพทย์, แบบฟอร์มยินยอม, ประวัติการรักษา, ใบส่งตัว, บันทึกข้อความ) ' +
-    'แล้วตอบเป็น JSON บรรทัดเดียวเท่านั้น ห้ามมีข้อความอื่น:\n' +
-    '{"doc_type":"bill หรือ document","invoice_no":"","bill_date":"YYYY-MM-DD","hn":"","patient_name":"","description":"หัวข้อหรือรายการหลัก","important_info":"สรุปข้อมูลสำคัญในหน้านี้ (ถ้าไม่ใช่บิลให้สรุปใจความสำคัญว่าเกี่ยวกับอะไร มีข้อมูลอะไรสำคัญไหม)","total_amount":0}\n' +
-    'กฎ: ถ้าหน้านี้ไม่ใช่บิล/ใบเสร็จค่าใช้จ่าย ให้ตั้ง doc_type เป็น "document" และ total_amount เป็น 0 เสมอ' +
+    'อ่านเอกสารนี้แล้วตอบเป็น JSON บรรทัดเดียวเท่านั้น ห้ามมีข้อความอื่น:\n' +
+    '{"doc_type":"bill หรือ document","hn":"","ememo_no":"","sap_ref":"","bill_date":"YYYY-MM-DD","line_items":["รายการที่ 1","รายการที่ 2"],"description":"สรุปรายการค่าใช้จ่าย","important_info":"สรุปสาระสำคัญของ e-Memo / SAP e-Memo","net_total":0}\n' +
+    'กฎบังคับที่ต้องทำตามอย่างเคร่งครัด:\n' +
+    '1) แยกประเภท doc_type: ถ้าเป็นบิล/ใบแจ้งหนี้/ใบเสร็จ/e-Memo ขออนุมัติค่าใช้จ่ายที่มีตารางยอดเงิน ให้ตั้งเป็น "bill" ถ้าเป็นเอกสารประกอบทั่วไปที่ไม่มีรายการเงินให้ตั้งเป็น "document" และ net_total = 0\n' +
+    '2) ช่อง net_total: ให้อ่านเฉพาะ "ยอดเงินสุทธิบรรทัดสุดท้ายจริงๆ" เท่านั้น (เช่น ตัวเลขสุดท้ายในคอลัมน์ "จำนวนเงิน" ตรงบรรทัด "รวมทั้งหมด" / "รวมเงินทั้งสิ้น" / "ยอดสุทธิ" / "Net Total" / "Grand Total") ห้ามเอายอดย่อยรายบรรทัดหรือตัวเลขกลางตารางมาใส่เด็ดขาด\n' +
+    '3) ช่อง line_items และ description: ลิสต์รายการค่าใช้จ่ายที่ปรากฏในเอกสารเป็นรายละเอียด\n' +
+    '4) ช่อง hn, ememo_no, sap_ref และความเป็นส่วนตัว (สำคัญมาก): ให้ดึงรหัส HN ของผู้ป่วย (เพื่อใช้ตรวจสอบความถูกต้องกับบิล), เลขที่อ้างอิงเอกสาร e-Memo (ememo_no) และเลขที่ SAP e-Memo (sap_ref) เท่านั้น แต่ห้ามดึงชื่อ-นามสกุลผู้ป่วย/ลูกค้า, เลขบัตรประชาชน, เบอร์โทร หรือที่อยู่มาใส่เด็ดขาด' +
     (hintText ? `\nข้อความในเอกสาร:\n${hintText.slice(0, 1500)}` : '');
 
   if (cfg.provider === 'gemini') {
@@ -1791,7 +1832,7 @@ async function callVisionAiOnImage(cfg, imageDataUrl, hintText = '') {
     body: JSON.stringify({
       model: cfg.model || PROVIDER_DEFAULTS[cfg.provider]?.defaultModel || 'qwen2.5-vl-3b-instruct',
       temperature: 0.0,
-      max_tokens: 400,
+      max_tokens: 450,
       messages: [{
         role: 'user',
         content: [
@@ -1804,6 +1845,13 @@ async function callVisionAiOnImage(cfg, imageDataUrl, hintText = '') {
   const json = await res.json();
   if (!res.ok) throw new Error(json?.error?.message || `AI Server HTTP ${res.status}`);
   return json?.choices?.[0]?.message?.content || '{}';
+}
+
+function buildMemoReferenceTag(ememoNo, sapRef, fallbackLabel) {
+  const parts = [];
+  if (ememoNo) parts.push(`e-Memo: ${ememoNo}`);
+  if (sapRef) parts.push(`SAP: ${sapRef}`);
+  return parts.length ? parts.join(' | ') : fallbackLabel;
 }
 
 async function processBillWithAI() {
@@ -1836,15 +1884,20 @@ async function processBillWithAI() {
       for (let pIdx = 0; pIdx < pagesPayload.length; pIdx++) {
         if (ocrStopRequested) break;
         if (pagesPayload.length > 1) {
-          statusEl.innerHTML = `<span class="text-blue-600 animate-pulse">กำลังคัดแยกบิล/เอกสาร ไฟล์ที่ ${i + 1}/${ocrSelectedFiles.length} (${escapeHtml(f.name)}) — หน้าที่ ${pIdx + 1}/${pagesPayload.length} ด้วย ${escapeHtml(providerLabel)}...</span>`;
+          statusEl.innerHTML = `<span class="text-blue-600 animate-pulse">กำลังสกัดยอดสุทธิ e-Memo ไฟล์ที่ ${i + 1}/${ocrSelectedFiles.length} (${escapeHtml(f.name)}) — หน้าที่ ${pIdx + 1}/${pagesPayload.length}...</span>`;
         }
         const { imageDataUrl, extractedText } = pagesPayload[pIdx];
         const rawText = await callVisionAiOnImage(cfg, imageDataUrl, extractedText);
-        const parsed = safeParseAiJson(rawText);
+        const parsed = safeParseAiJson(rawText, extractedText);
 
         const pageLabel = pagesPayload.length > 1 ? `หน้า ${pIdx + 1}` : 'หน้าเดียว';
         const pageSuffix = pagesPayload.length > 1 ? ` (หน้า ${pIdx + 1})` : '';
         const isDocumentOnly = parsed.doc_type === 'document' && parseAmount(parsed.total_amount) <= 0;
+        const memoRef = buildMemoReferenceTag(parsed.ememo_no, parsed.sap_ref, `${f.name}${pageSuffix}`);
+
+        const lineItemsDetail = (parsed.line_items && parsed.line_items.length)
+          ? `รายการ: ${parsed.line_items.map((it, n) => `${n + 1}) ${it}`).join(' ; ')}`
+          : (parsed.description || '');
 
         if (isDocumentOnly) {
           stagedOcrDocs.push({
@@ -1853,8 +1906,9 @@ async function processBillWithAI() {
             pageLabel,
             date: parsed.bill_date || todayStr,
             hn: parsed.hn || '',
-            patientName: parsed.patient_name || '',
-            docTitle: parsed.description || 'เอกสารประกอบ (ไม่ใช่บิลค่าใช้จ่าย)',
+            ememoNo: parsed.ememo_no || '',
+            sapRef: parsed.sap_ref || '',
+            docTitle: `${memoRef} — ${parsed.description || 'เอกสารประกอบ (ไม่ใช่บิล)'}`.trim(),
             importantInfo: parsed.important_info || parsed.description || 'ไม่มีข้อมูลค่าใช้จ่ายในหน้านี้',
             includeAsCaseNote: true
           });
@@ -1863,13 +1917,14 @@ async function processBillWithAI() {
             caseId: baseCaseId,
             date: parsed.bill_date || todayStr,
             hn: parsed.hn || '',
-            patientName: parsed.patient_name || '',
+            ememoNo: parsed.ememo_no || '',
+            sapRef: parsed.sap_ref || '',
             hubOwner: 'RM',
             dept: document.getElementById('ocrDefaultDept')?.value || DEPT_OPTIONS[0],
             category: defaultCat,
             subItem: catObj?.subItems?.[0] || 'ค่ารักษาเพิ่มเติม',
             impactType: document.getElementById('ocrDefaultImpactType')?.value || 'Actual Cost',
-            desc: `[${parsed.invoice_no || f.name}${pageSuffix}] ${parsed.description || ''}`.trim(),
+            desc: `[${memoRef}${pageSuffix}] ${lineItemsDetail}`.trim(),
             total: parseAmount(parsed.total_amount),
             owner: document.getElementById('ocrDefaultOwner')?.value || 'หัวหน้าหน่วยงานที่เกี่ยวข้อง'
           });
@@ -1878,7 +1933,7 @@ async function processBillWithAI() {
     }
 
     renderOcrStagingTable();
-    statusEl.innerHTML = `<span class="text-emerald-600 font-medium">✓ คัดแยกสำเร็จ: บิลค่าใช้จ่าย ${stagedOcrBills.length} รายการ | เอกสารประกอบ (ไม่ใช่บิล) ${stagedOcrDocs.length} รายการ</span>`;
+    statusEl.innerHTML = `<span class="text-emerald-600 font-medium">✓ สกัดยอดสุทธิสำเร็จ: บิลค่าใช้จ่าย ${stagedOcrBills.length} รายการ | เอกสารประกอบ ${stagedOcrDocs.length} รายการ</span>`;
   } catch (err) {
     statusEl.innerHTML = `<span class="text-[#AE232A] font-medium">เกิดข้อผิดพลาด: ${escapeHtml(err.message)}</span>`;
   } finally {
@@ -1890,34 +1945,63 @@ function loadSampleMultiBills() {
   const targetCid = document.getElementById('ocrTargetCaseId')?.value.trim().toUpperCase() || generateNextCaseId(1);
   document.getElementById('ocrPreviewBox').innerHTML = `
     <div class="p-3.5 bg-white border border-slate-300 rounded shadow-sm text-xs w-full m-3 font-mono text-slate-700 space-y-1.5">
-      <div class="font-bold text-sm text-[#1B3668] border-b pb-1">BATCH OCR SAMPLE (คัดแยกบิล vs เอกสารประกอบ — Case ${escapeHtml(targetCid)})</div>
-      <div class="text-emerald-700">• [บิล 1] ค่ารักษาเพิ่มเติม (1. Medical Cost) = 13,440.00 ฿</div>
-      <div class="text-emerald-700">• [บิล 2] ส่วนลดค่าบริการ (2. Discount / Waiver) = 3,000.00 ฿</div>
-      <div class="text-amber-700">• [เอกสารประกอบ] ใบรับรองแพทย์/สรุปประวัติการรักษา (ไม่ใช่บิล -> เก็บเป็น Comment/หมายเหตุ)</div>
+      <div class="font-bold text-sm text-[#1B3668] border-b pb-1">BATCH e-MEMO OCR SAMPLE (HN + ข้อมูล e-Memo & ยอดสุทธิ — Case ${escapeHtml(targetCid)})</div>
+      <div class="text-emerald-700">• [HN: 01-26-008492 | e-Memo: EM-2026-0814 | SAP: SAP-49001284] ยอดรวมทั้งหมดสุทธิ = 13,440.00 ฿</div>
+      <div class="text-emerald-700">• [HN: 01-26-008492 | e-Memo: EM-2026-0815 | SAP: SAP-49001285] ยอดรวมทั้งหมดสุทธิ = 3,000.00 ฿</div>
+      <div class="text-amber-700">• [เอกสารประกอบ: EM-2026-0816] บันทึกอนุมัติแนวทางแก้ไข (ไม่มียอดเงิน -> เก็บเป็น Comment)</div>
     </div>
   `;
 
   stagedOcrBills = [
-    { caseId: targetCid, date: todayStr, hn: '01-26-008492', patientName: 'นายสมชาย ใจดี', hubOwner: 'RM', dept: 'OR - ห้องผ่าตัด', category: '1. Medical Cost', subItem: 'ค่ารักษาเพิ่มเติม', impactType: 'Actual Cost', desc: '[INV-RM-001] ค่ารักษาเพิ่มเติมหลังผ่าตัด', total: 13440, owner: 'หัวหน้ากลุ่มงานศัลยกรรม' },
-    { caseId: targetCid, date: todayStr, hn: '01-26-008492', patientName: 'นายสมชาย ใจดี', hubOwner: 'RM', dept: 'OR - ห้องผ่าตัด', category: '2. Discount / Waiver', subItem: 'ส่วนลดค่าบริการ', impactType: 'Discount / Revenue Loss', desc: '[DISC-002] ส่วนลดค่าบริการทางการแพทย์', total: 3000, owner: 'หัวหน้ากลุ่มงานศัลยกรรม' }
+    {
+      caseId: targetCid,
+      date: todayStr,
+      hn: '01-26-008492',
+      ememoNo: 'EM-2026-0814',
+      sapRef: 'SAP-49001284',
+      hubOwner: 'RM',
+      dept: 'OR - ห้องผ่าตัด',
+      category: '1. Medical Cost',
+      subItem: 'ค่ารักษาเพิ่มเติม',
+      impactType: 'Actual Cost',
+      desc: '[e-Memo: EM-2026-0814 | SAP: SAP-49001284] รายการ: 1) ค่าเวชภัณฑ์ห้องผ่าตัดเพิ่มเติม ; 2) ค่าตรวจทางห้องปฏิบัติการซ้ำ',
+      total: 13440,
+      owner: 'หัวหน้ากลุ่มงานศัลยกรรม'
+    },
+    {
+      caseId: targetCid,
+      date: todayStr,
+      hn: '01-26-008492',
+      ememoNo: 'EM-2026-0815',
+      sapRef: 'SAP-49001285',
+      hubOwner: 'RM',
+      dept: 'OR - ห้องผ่าตัด',
+      category: '2. Discount / Waiver',
+      subItem: 'ส่วนลดค่าบริการ',
+      impactType: 'Discount / Revenue Loss',
+      desc: '[e-Memo: EM-2026-0815 | SAP: SAP-49001285] รายการ: 1) ส่วนลดค่าบริการทางการแพทย์ตามอนุมัติ e-Memo',
+      total: 3000,
+      owner: 'หัวหน้ากลุ่มงานศัลยกรรม'
+    }
   ];
 
   stagedOcrDocs = [
     {
       caseId: targetCid,
-      fileName: 'sample_bundle.pdf',
+      fileName: 'ememo_bundle.pdf',
       pageLabel: 'หน้า 3',
       date: todayStr,
       hn: '01-26-008492',
-      patientName: 'นายสมชาย ใจดี',
-      docTitle: 'ใบรับรองแพทย์และบันทึกการติดตามอาการหลังผ่าตัด',
-      importantInfo: 'แพทย์ระบุให้ผู้ป่วยพักฟื้นเพิ่มเติม 3 วัน และนัดตรวจแผลซ้ำวันที่ 20/12/2026 (ไม่มีการเรียกเก็บเงินในหน้านี้)',
+      ememoNo: 'EM-2026-0816',
+      sapRef: 'SAP-49001286',
+      docTitle: 'บันทึกข้อความประกอบการพิจารณา (e-Memo)',
+      importantInfo: 'ผู้อำนวยการอนุมัติหลักการชดเชยและทบทวนขั้นตอนปฏิบัติงาน (ไม่มีตารางยอดเงินในหน้านี้)',
       includeAsCaseNote: true
     }
   ];
 
   renderOcrStagingTable();
-  document.getElementById('ocrExtractStatus').innerHTML = `<span class="text-emerald-600 font-medium">✓ คัดแยกตัวอย่างสำเร็จ: บิล 2 รายการ + เอกสารประกอบ 1 รายการ (Case ID ${escapeHtml(targetCid)})</span>`;
+  document.getElementById('ocrExtractStatus').innerHTML = `<span class="text-emerald-600 font-medium">✓ โหลดตัวอย่าง HN + e-Memo & SAP e-Memo สำเร็จ (Case ID ${escapeHtml(targetCid)})</span>`;
 }
 
 function promoteDocToBill(docIdx) {
@@ -1925,17 +2009,19 @@ function promoteDocToBill(docIdx) {
   if (!doc) return;
   const defaultCat = document.getElementById('ocrDefaultCategory')?.value || costCategories[0].name;
   const catObj = getCategoryObjByName(defaultCat);
+  const memoRef = buildMemoReferenceTag(doc.ememoNo, doc.sapRef, `${doc.fileName} (${doc.pageLabel})`);
   stagedOcrBills.push({
     caseId: doc.caseId,
     date: doc.date || todayStr,
     hn: doc.hn || '',
-    patientName: doc.patientName || '',
+    ememoNo: doc.ememoNo || '',
+    sapRef: doc.sapRef || '',
     hubOwner: 'RM',
     dept: document.getElementById('ocrDefaultDept')?.value || DEPT_OPTIONS[0],
     category: defaultCat,
     subItem: catObj?.subItems?.[0] || 'ค่ารักษาเพิ่มเติม',
     impactType: document.getElementById('ocrDefaultImpactType')?.value || 'Actual Cost',
-    desc: `[${doc.fileName} (${doc.pageLabel})] ${doc.docTitle}: ${doc.importantInfo}`.trim(),
+    desc: `[${memoRef}] ${doc.docTitle}: ${doc.importantInfo}`.trim(),
     total: 0,
     owner: document.getElementById('ocrDefaultOwner')?.value || 'หัวหน้าหน่วยงานที่เกี่ยวข้อง'
   });
@@ -1952,8 +2038,9 @@ function demoteBillToDoc(billIdx) {
     pageLabel: '-',
     date: b.date || todayStr,
     hn: b.hn || '',
-    patientName: b.patientName || '',
-    docTitle: b.subItem || 'เอกสารประกอบ',
+    ememoNo: b.ememoNo || '',
+    sapRef: b.sapRef || '',
+    docTitle: b.subItem || 'เอกสารประกอบ e-Memo',
     importantInfo: b.desc || '',
     includeAsCaseNote: true
   });
@@ -1977,7 +2064,7 @@ function renderOcrStagingTable() {
   section.classList.remove('hidden');
 
   if (!stagedOcrBills.length) {
-    tbody.innerHTML = `<tr><td colspan="14" class="px-4 py-4 text-center text-slate-400">ไม่พบหน้าที่เป็นบิลค่าใช้จ่าย (รายการทั้งหมดถูกคัดแยกไปอยู่ในส่วนเอกสารประกอบด้านล่างแล้ว)</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="15" class="px-4 py-4 text-center text-slate-400">ไม่พบหน้าที่เป็นบิลค่าใช้จ่าย (รายการทั้งหมดถูกคัดแยกไปอยู่ในส่วนเอกสารประกอบด้านล่างแล้ว)</td></tr>`;
   } else {
     tbody.innerHTML = stagedOcrBills.map((b, idx) => {
       const catOpts = costCategories.map(c => `<option value="${escapeHtml(c.name)}" ${b.category === c.name ? 'selected' : ''}>${escapeHtml(c.name)}</option>`).join('');
@@ -1989,8 +2076,9 @@ function renderOcrStagingTable() {
           <td class="px-2 py-2 text-center">${idx + 1}</td>
           <td class="px-2 py-2"><input type="text" value="${escapeHtml(b.caseId)}" onchange="stagedOcrBills[${idx}].caseId=this.value" class="w-full px-2 py-1 border rounded font-bold text-[#1B3668]" /></td>
           <td class="px-2 py-2"><input type="date" value="${escapeHtml(b.date)}" onchange="stagedOcrBills[${idx}].date=this.value" class="w-full px-2 py-1 border rounded" /></td>
-          <td class="px-2 py-2"><input type="text" value="${escapeHtml(b.hn || '')}" onchange="stagedOcrBills[${idx}].hn=this.value" class="w-full px-2 py-1 border rounded" /></td>
-          <td class="px-2 py-2"><input type="text" value="${escapeHtml(b.patientName || '')}" onchange="stagedOcrBills[${idx}].patientName=this.value" placeholder="ชื่อผู้ป่วย" class="w-full px-2 py-1 border rounded" /></td>
+          <td class="px-2 py-2"><input type="text" value="${escapeHtml(b.hn || '')}" onchange="stagedOcrBills[${idx}].hn=this.value" placeholder="HN" class="w-full px-2 py-1 border rounded font-semibold text-slate-700" /></td>
+          <td class="px-2 py-2"><input type="text" value="${escapeHtml(b.ememoNo || '')}" onchange="stagedOcrBills[${idx}].ememoNo=this.value" placeholder="เลขที่ e-Memo" class="w-full px-2 py-1 border rounded font-medium text-[#1B3668]" /></td>
+          <td class="px-2 py-2"><input type="text" value="${escapeHtml(b.sapRef || '')}" onchange="stagedOcrBills[${idx}].sapRef=this.value" placeholder="SAP e-Memo" class="w-full px-2 py-1 border rounded font-medium text-emerald-800" /></td>
           <td class="px-2 py-2">
             <select onchange="stagedOcrBills[${idx}].hubOwner=this.value" class="w-full px-2 py-1 border rounded font-semibold">
               <option value="RM" ${b.hubOwner === 'RM' ? 'selected' : ''}>RM</option>
@@ -2035,6 +2123,8 @@ function renderOcrStagingTable() {
           <td class="px-2 py-2 whitespace-nowrap text-slate-600">
             <div class="font-medium text-slate-800">${escapeHtml(d.fileName)}</div>
             <span class="inline-block px-1.5 py-0.5 bg-amber-100 text-amber-800 rounded text-[10px] font-semibold">${escapeHtml(d.pageLabel)}</span>
+            ${d.hn ? `<div class="text-[10px] text-slate-700 font-semibold mt-0.5">HN: ${escapeHtml(d.hn)}</div>` : ''}
+            ${d.ememoNo || d.sapRef ? `<div class="text-[10px] text-[#1B3668] font-semibold mt-0.5">${escapeHtml(buildMemoReferenceTag(d.ememoNo, d.sapRef, ''))}</div>` : ''}
           </td>
           <td class="px-2 py-2">
             <input type="text" value="${escapeHtml(d.docTitle)}" onchange="stagedOcrDocs[${idx}].docTitle=this.value"
@@ -2079,7 +2169,7 @@ function addEmptyOcrRow() {
   const catObj = getCategoryObjByName(defaultCat);
   stagedOcrBills.push({
     caseId: document.getElementById('ocrTargetCaseId')?.value.trim().toUpperCase() || generateNextCaseId(stagedOcrBills.length + 1),
-    date: todayStr, hn: '', patientName: '', hubOwner: 'RM',
+    date: todayStr, hn: '', ememoNo: '', sapRef: '', hubOwner: 'RM',
     dept: document.getElementById('ocrDefaultDept')?.value || DEPT_OPTIONS[0],
     category: defaultCat, subItem: catObj?.subItems?.[0] || '',
     impactType: document.getElementById('ocrDefaultImpactType')?.value || 'Actual Cost',
@@ -2106,24 +2196,30 @@ async function saveAllOcrRecords() {
   const touchedCasesMap = new Map();
   const newlyCreatedCosts = [];
 
-  // 1. บันทึกรายการที่เป็นบิลเข้า Case Log และ Cost Detail
+  // 1. บันทึกรายการที่เป็นบิลเข้า Case Log และ Cost Detail (เก็บ HN ไว้รีเช็ก แต่ไม่เก็บชื่อ-นามสกุลลูกค้า)
   stagedOcrBills.forEach((b, idx) => {
     const cid = (b.caseId || '').trim().toUpperCase() || generateNextCaseId(autoOffset++);
     recordUsedCaseId(cid);
+    const memoRef = buildMemoReferenceTag(b.ememoNo, b.sapRef, '');
     let targetCase = caseLogs.find(c => c.caseId === cid);
     if (!targetCase) {
       targetCase = {
         caseId: cid, date: b.date || todayStr, hn: b.hn || '', enVn: '',
-        patientName: b.patientName || '', occNo: '', comNo: '', occLevel: '', comLevel: '',
+        patientName: '', occNo: b.ememoNo || '', comNo: b.sapRef || '', occLevel: '', comLevel: '',
         systemWork: 'Clinical Care / ระบบดูแลรักษา', dept: b.dept || DEPT_OPTIONS[0],
-        topic: b.subItem || 'รายการจาก AI OCR', errorType: 'Diagnostic error',
-        detail: b.desc || '-', improvement: '', note: 'นำเข้าผ่าน AI Bill OCR',
-        owner: b.owner || 'หัวหน้าหน่วยงานที่เกี่ยวข้อง', hubOwner: classifyBillToHub(b), source: 'AI Bill OCR'
+        topic: b.subItem || 'รายการจาก AI e-Memo OCR', errorType: 'Diagnostic error',
+        detail: b.desc || '-', improvement: '',
+        note: memoRef ? `นำเข้าผ่าน AI OCR (${memoRef})` : 'นำเข้าผ่าน AI e-Memo OCR',
+        owner: b.owner || 'หัวหน้าหน่วยงานที่เกี่ยวข้อง', hubOwner: classifyBillToHub(b), source: 'AI e-Memo OCR'
       };
       caseLogs.unshift(targetCase);
     } else {
       if (!targetCase.hn && b.hn) targetCase.hn = b.hn;
-      if (!targetCase.patientName && b.patientName) targetCase.patientName = b.patientName;
+      if (!targetCase.occNo && b.ememoNo) targetCase.occNo = b.ememoNo;
+      if (!targetCase.comNo && b.sapRef) targetCase.comNo = b.sapRef;
+      if (memoRef && !(targetCase.note || '').includes(memoRef)) {
+        targetCase.note = targetCase.note ? `${targetCase.note} | ${memoRef}` : memoRef;
+      }
     }
     touchedCasesMap.set(cid, targetCase);
 
@@ -2141,25 +2237,27 @@ async function saveAllOcrRecords() {
   selectedDocs.forEach(d => {
     const cid = (d.caseId || '').trim().toUpperCase() || generateNextCaseId(autoOffset++);
     recordUsedCaseId(cid);
-    const docComment = `[เอกสารประกอบ ${d.pageLabel}: ${d.docTitle}] ${d.importantInfo}`.trim();
+    const memoRef = buildMemoReferenceTag(d.ememoNo, d.sapRef, '');
+    const docComment = `[เอกสารประกอบ ${d.pageLabel}${memoRef ? ` (${memoRef})` : ''}: ${d.docTitle}] ${d.importantInfo}`.trim();
 
     let targetCase = caseLogs.find(c => c.caseId === cid);
     if (!targetCase) {
       targetCase = {
         caseId: cid, date: d.date || todayStr, hn: d.hn || '', enVn: '',
-        patientName: d.patientName || '', occNo: '', comNo: '', occLevel: '', comLevel: '',
+        patientName: '', occNo: d.ememoNo || '', comNo: d.sapRef || '', occLevel: '', comLevel: '',
         systemWork: 'Clinical Care / ระบบดูแลรักษา',
         dept: document.getElementById('ocrDefaultDept')?.value || DEPT_OPTIONS[0],
-        topic: d.docTitle || 'เอกสารประกอบจาก AI OCR', errorType: 'Diagnostic error',
+        topic: d.docTitle || 'เอกสารประกอบ e-Memo', errorType: 'Diagnostic error',
         detail: d.importantInfo || '-', improvement: '',
         note: docComment,
         owner: document.getElementById('ocrDefaultOwner')?.value || 'หัวหน้าหน่วยงานที่เกี่ยวข้อง',
-        hubOwner: 'RM', source: 'AI Document OCR'
+        hubOwner: 'RM', source: 'AI e-Memo Document'
       };
       caseLogs.unshift(targetCase);
     } else {
       if (!targetCase.hn && d.hn) targetCase.hn = d.hn;
-      if (!targetCase.patientName && d.patientName) targetCase.patientName = d.patientName;
+      if (!targetCase.occNo && d.ememoNo) targetCase.occNo = d.ememoNo;
+      if (!targetCase.comNo && d.sapRef) targetCase.comNo = d.sapRef;
       targetCase.note = targetCase.note ? `${targetCase.note} | ${docComment}` : docComment;
     }
     touchedCasesMap.set(cid, targetCase);
@@ -2173,7 +2271,7 @@ async function saveAllOcrRecords() {
   });
 
   triggerOutlookToast(
-    `บันทึกสำเร็จ: บิลค่าใช้จ่าย ${newlyCreatedCosts.length} รายการ และแนบหมายเหตุเอกสารประกอบ ${selectedDocs.length} รายการเข้าสู่ Hub แล้ว`
+    `บันทึกสำเร็จ: บิลค่าใช้จ่าย ${newlyCreatedCosts.length} รายการ และแนบหมายเหตุ e-Memo ${selectedDocs.length} รายการเข้าสู่ Hub แล้ว`
   );
   stagedOcrBills = [];
   stagedOcrDocs = [];
