@@ -32,7 +32,7 @@
             <h1 class="text-base sm:text-xl font-bold tracking-tight">COPQ Status — Input Data Hub</h1>
             <span id="appVersionBadge"
               class="text-[11px] font-semibold bg-amber-400/20 text-amber-200 border border-amber-300/40 px-2 py-0.5 rounded-full">
-              Branch: v.4.1.5 • Case &amp; Cost Relational
+              Branch: v.4.1.6 • Case &amp; Cost Relational
             </span>
           </div>
           <p class="text-[11px] sm:text-xs text-blue-200">ระบบบันทึกข้อมูล 2 ส่วนเชื่อมด้วย Case ID (1 Case Log + Multi
@@ -468,23 +468,23 @@
       </div>
 
       <!-- Extracted OCR Staging Table -->
-      <div id="ocrStagingSection" class="hidden mt-6 pt-5 border-t border-slate-200 space-y-3">
+      <div id="ocrStagingSection" class="hidden mt-6 pt-5 border-t border-slate-200 space-y-5">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 class="text-sm font-bold text-[#1B3668] flex items-center gap-2">
               <i data-lucide="list-checks" class="w-4 h-4 text-emerald-600"></i>
-              รายการบิลที่สกัดได้ (<span id="ocrExtractedCount">0</span> รายการ)
+              1. รายการบิลค่าใช้จ่ายที่คัดแยกได้ (<span id="ocrExtractedCount">0</span> รายการ)
             </h3>
             <p class="text-xs text-slate-500 mt-0.5" id="ocrDeptBreakdown"></p>
           </div>
           <div class="flex items-center gap-2">
             <button type="button" onclick="addEmptyOcrRow()"
               class="text-xs font-medium bg-slate-100 hover:bg-slate-200 text-slate-700 px-3 py-1.5 rounded-lg">
-              + เพิ่มแถวเอง
+              + เพิ่มแถวบิลเอง
             </button>
             <button type="button" onclick="clearOcrStaging()"
               class="text-xs font-medium text-[#AE232A] hover:bg-red-50 px-3 py-1.5 rounded-lg">
-              ล้างรายการ
+              ล้างรายการทั้งหมด
             </button>
           </div>
         </div>
@@ -505,6 +505,7 @@
                 <th class="px-2 py-2.5 text-left min-w-[155px]">ผลกระทบทางการเงิน</th>
                 <th class="px-2 py-2.5 text-left min-w-[170px]">รายละเอียด</th>
                 <th class="px-2 py-2.5 text-right min-w-[100px]">จำนวนเงิน (฿)</th>
+                <th class="px-2 py-2.5 text-center whitespace-nowrap">คัดแยก</th>
                 <th class="px-2 py-2.5 text-center w-8">ลบ</th>
               </tr>
             </thead>
@@ -512,15 +513,47 @@
           </table>
         </div>
 
+        <!-- 2. Non-Bill Documents & Important Info Comments -->
+        <div id="ocrNonBillDocsSection" class="hidden bg-amber-50/60 border border-amber-200 rounded-xl p-4 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h4 class="text-sm font-bold text-amber-900 flex items-center gap-2">
+                <i data-lucide="file-text" class="w-4 h-4 text-amber-700"></i>
+                2. เอกสารประกอบอื่นๆ ที่ไม่ใช่บิลค่าใช้จ่าย (<span id="ocrNonBillCount">0</span> รายการ)
+              </h4>
+              <p class="text-[11px] text-amber-800 mt-0.5">
+                AI ตรวจพบว่าหน้าเหล่านี้ไม่ใช่บิลเรียกเก็บเงิน จึงไม่นำเข้าเป็นรายการค่าใช้จ่าย แต่สรุปข้อมูลสำคัญไว้ให้แนบเป็น <strong>หมายเหตุ (Comment)</strong> ของ Case ID นั้นแทน
+              </p>
+            </div>
+          </div>
+
+          <div class="overflow-x-auto border border-amber-200 rounded-lg bg-white">
+            <table class="min-w-full divide-y divide-amber-200 text-xs">
+              <thead class="bg-amber-800 text-white">
+                <tr>
+                  <th class="px-2 py-2 text-center w-12">แนบ Note</th>
+                  <th class="px-2 py-2 text-left min-w-[95px]">Case ID</th>
+                  <th class="px-2 py-2 text-left min-w-[140px]">ไฟล์ / หน้าที่</th>
+                  <th class="px-2 py-2 text-left min-w-[180px]">ประเภทเอกสาร</th>
+                  <th class="px-2 py-2 text-left min-w-[260px]">สรุปข้อมูลสำคัญ (Comment / หมายเหตุ)</th>
+                  <th class="px-2 py-2 text-center whitespace-nowrap">เปลี่ยนประเภท</th>
+                  <th class="px-2 py-2 text-center w-8">ลบ</th>
+                </tr>
+              </thead>
+              <tbody id="ocrNonBillDocsTableBody" class="divide-y divide-amber-100"></tbody>
+            </table>
+          </div>
+        </div>
+
         <div
           class="flex flex-wrap items-center justify-between gap-3 bg-emerald-50/70 border border-emerald-200 rounded-xl p-3.5">
           <div class="text-xs text-slate-700">
-            ยอดรวมทั้งหมด: <span id="ocrBatchTotalAmount" class="text-base font-bold text-[#AE232A] ml-1">฿0.00</span>
+            ยอดรวมเฉพาะบิลค่าใช้จ่าย: <span id="ocrBatchTotalAmount" class="text-base font-bold text-[#AE232A] ml-1">฿0.00</span>
           </div>
           <button type="button" onclick="saveAllOcrRecords()"
             class="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-medium rounded-lg shadow-sm flex items-center gap-2 transition">
             <i data-lucide="check-circle-2" class="w-4 h-4"></i>
-            <span>ยืนยันนำเข้าสู่ Case &amp; Cost Hub</span>
+            <span>ยืนยันนำเข้าบิลและแนบหมายเหตุเอกสารเข้าสู่ Hub</span>
           </button>
         </div>
       </div>
@@ -1084,7 +1117,7 @@
     </div>
   </div>
 
-  <script src="app.js?v=4.1.5"></script>
+  <script src="app.js?v=4.1.6"></script>
 </body>
 
 </html>
