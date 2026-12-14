@@ -1639,7 +1639,7 @@ function resizeImageDataUrl(dataUrl, maxSize = 1280, quality = 0.80) {
   });
 }
 
-async function convertPdfToPagesPayload(file, maxPages = 1) {
+async function convertPdfToPagesPayload(file, maxPages = Infinity) {
   if (typeof pdfjsLib === 'undefined') {
     throw new Error('ไม่พบไลบรารี pdf.js กรุณารีเฟรชหน้าเว็บ (Ctrl + Shift + R)');
   }
@@ -1799,14 +1799,16 @@ async function processBillWithAI() {
       statusEl.innerHTML = `<span class="text-blue-600 animate-pulse">กำลังย่อภาพและอ่านไฟล์ที่ ${i + 1}/${ocrSelectedFiles.length} (${escapeHtml(f.name)}) ด้วย ${escapeHtml(providerLabel)}...</span>`;
 
       const pagesPayload = isPdf
-        ? await convertPdfToPagesPayload(f, 1)
+        ? await convertPdfToPagesPayload(f, Infinity)
         : [{ imageDataUrl: await fileToDataUrl(f), extractedText: '' }];
 
       for (let pIdx = 0; pIdx < pagesPayload.length; pIdx++) {
         if (ocrStopRequested) break;
+        if (pagesPayload.length > 1) {
+          statusEl.innerHTML = `<span class="text-blue-600 animate-pulse">กำลังอ่านไฟล์ที่ ${i + 1}/${ocrSelectedFiles.length} (${escapeHtml(f.name)}) — หน้าที่ ${pIdx + 1}/${pagesPayload.length} ด้วย ${escapeHtml(providerLabel)}...</span>`;
+        }
         const { imageDataUrl, extractedText } = pagesPayload[pIdx];
         const rawText = await callVisionAiOnImage(cfg, imageDataUrl, extractedText);
-        const parsed = safeParseAiJson(rawText);
 
         const pageSuffix = pagesPayload.length > 1 ? ` (หน้า ${pIdx + 1})` : '';
         stagedOcrBills.push({
