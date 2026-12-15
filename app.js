@@ -1,6 +1,6 @@
 // ==================== COPQ STATUS — INPUT DATA HUB (v4.2 Separate Notify/Export & Granular Delete) ====================
-const APP_BRANCH_PATH = 'v.4.1.9';
-const APP_VERSION_LABEL = 'v.4.1.9 • Case & Cost Relational';
+const APP_BRANCH_PATH = 'v.4.1.10';
+const APP_VERSION_LABEL = 'v.4.1.10 • Case & Cost Relational';
 
 if (typeof lucide !== 'undefined') {
   lucide.createIcons();
@@ -2149,6 +2149,15 @@ async function processBillWithAI() {
           });
         }
       }
+
+      // สกัดเสร็จ 1 ไฟล์ (เช่น PDF 1 ไฟล์) ให้รวบบิลซ้ำและโชว์ขึ้นตารางที่พักข้อมูล (Staging) ทันทีโดยไม่ต้องรอไฟล์ที่เหลือเสร็จ
+      const stepDedupe = consolidateDuplicateOcrBills(stagedOcrBills);
+      stagedOcrBills = stepDedupe.consolidated;
+      renderOcrStagingTable();
+      if (i === 0) {
+        document.getElementById('ocrStagingSection')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+      statusEl.innerHTML = `<span class="text-emerald-700 font-medium">✓ สกัดเสร็จไฟล์ที่ ${i + 1}/${ocrSelectedFiles.length} (${escapeHtml(f.name)}) — โชว์ในตารางที่พักแล้ว (${stagedOcrBills.length} บิล | ${stagedOcrDocs.length} เอกสาร)</span>`;
     }
 
     const dedupeRes = consolidateDuplicateOcrBills(stagedOcrBills);
@@ -2158,7 +2167,7 @@ async function processBillWithAI() {
       : '';
 
     renderOcrStagingTable();
-    statusEl.innerHTML = `<span class="text-emerald-600 font-medium">✓ สกัดยอดสุทธิสำเร็จ: บิลค่าใช้จ่าย ${stagedOcrBills.length} รายการ${dedupeNote} | เอกสารประกอบ ${stagedOcrDocs.length} รายการ</span>`;
+    statusEl.innerHTML = `<span class="text-emerald-600 font-medium">✓ สกัดยอดสุทธิครบทุกไฟล์แล้ว: บิลค่าใช้จ่าย ${stagedOcrBills.length} รายการ${dedupeNote} | เอกสารประกอบ ${stagedOcrDocs.length} รายการ</span>`;
   } catch (err) {
     statusEl.innerHTML = `<span class="text-[#AE232A] font-medium">เกิดข้อผิดพลาด: ${escapeHtml(err.message)}</span>`;
   } finally {
@@ -2396,7 +2405,7 @@ function addEmptyOcrRow() {
   stagedOcrBills.push({
     caseId: document.getElementById('ocrTargetCaseId')?.value.trim().toUpperCase() || generateNextCaseId(stagedOcrBills.length + 1),
     date: todayStr, hn: '', ememoNo: '', sapRef: '', hubOwner: 'RM',
-    dept: d.department || document.getElementById('ocrDefaultDept')?.value || DEPT_OPTIONS[0],
+    dept: document.getElementById('ocrDefaultDept')?.value || DEPT_OPTIONS[0],
     category: defaultCat, subItem: catObj?.subItems?.[0] || '',
     impactType: document.getElementById('ocrDefaultImpactType')?.value || 'Actual Cost',
     desc: '', total: 0,
