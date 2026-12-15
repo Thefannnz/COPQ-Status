@@ -1,6 +1,6 @@
 // ==================== COPQ STATUS — INPUT DATA HUB (v4.2 Separate Notify/Export & Granular Delete) ====================
-const APP_BRANCH_PATH = 'v.4.1.8';
-const APP_VERSION_LABEL = 'v.4.1.8 • Case & Cost Relational';
+const APP_BRANCH_PATH = 'v.4.1.9';
+const APP_VERSION_LABEL = 'v.4.1.9 • Case & Cost Relational';
 
 if (typeof lucide !== 'undefined') {
   lucide.createIcons();
@@ -1692,6 +1692,134 @@ function fileToDataUrl(file) {
 
 let stagedOcrDocs = [];
 
+const THAI_MONTHS_MAP = {
+  'มกราคม': '01', 'ม.ค.': '01', 'ม.ค': '01', 'มค': '01', 'jan': '01', 'january': '01',
+  'กุมภาพันธ์': '02', 'ก.พ.': '02', 'ก.พ': '02', 'กพ': '02', 'feb': '02', 'february': '02',
+  'มีนาคม': '03', 'มี.ค.': '03', 'มี.ค': '03', 'มีค': '03', 'mar': '03', 'march': '03',
+  'เมษายน': '04', 'เม.ย.': '04', 'เม.ย': '04', 'เมย': '04', 'apr': '04', 'april': '04',
+  'พฤษภาคม': '05', 'พ.ค.': '05', 'พ.ค': '05', 'พค': '05', 'may': '05',
+  'มิถุนายน': '06', 'มิ.ย.': '06', 'มิ.ย': '06', 'มิย': '06', 'jun': '06', 'june': '06',
+  'กรกฎาคม': '07', 'ก.ค.': '07', 'ก.ค': '07', 'กค': '07', 'jul': '07', 'july': '07',
+  'สิงหาคม': '08', 'ส.ค.': '08', 'ส.ค': '08', 'สค': '08', 'aug': '08', 'august': '08',
+  'กันยายน': '09', 'ก.ย.': '09', 'ก.ย': '09', 'กย': '09', 'sep': '09', 'sept': '09', 'september': '09',
+  'ตุลาคม': '10', 'ต.ค.': '10', 'ต.ค': '10', 'ตค': '10', 'oct': '10', 'october': '10',
+  'พฤศจิกายน': '11', 'พ.ย.': '11', 'พ.ย': '11', 'พย': '11', 'nov': '11', 'november': '11',
+  'ธันวาคม': '12', 'ธ.ค.': '12', 'ธ.ค': '12', 'ธค': '12', 'dec': '12', 'december': '12'
+};
+
+function normalizeYearToCE(yStr) {
+  let y = parseInt(String(yStr || '').replace(/\D/g, ''), 10);
+  if (!y) return 0;
+  if (y < 100) {
+    // 2-digit year: e.g. 68/69 BE -> 2568/2569 -> 2025/2026; 25/26 CE -> 2025/2026
+    y = y >= 50 ? 2500 + y : 2000 + y;
+  }
+  if (y >= 2400) y -= 543;
+  return y;
+}
+
+function normalizeBillDate(rawDateStr, hintText = '') {
+  const thaiNums = '๐๑๒๓๔๕๖๗๘๙';
+  const cleanDigits = (s) => String(s || '').replace(/[๐-๙]/g, ch => String(thaiNums.indexOf(ch))).trim();
+
+  const tryParseSingleDate = (str) => {
+    const s = cleanDigits(str);
+    if (!s) return '';
+
+    // 1. YYYY-MM-DD or YYYY/MM/DD (supports 2569-12-14 -> 2026-12-14)
+    let m = s.match(/\b(2[0-9]{3})[\/\-.]([0-9]{1,2})[\/\-.]([0-9]{1,2})\b/);
+    if (m) {
+      const y = normalizeYearToCE(m[1]);
+      const mo = parseInt(m[2], 10);
+      const d = parseInt(m[3], 10);
+      if (y >= 2000 && y <= 2100 && mo >= 1 && mo <= 12 && d >= 1 && d <= 31) {
+        return `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      }
+    }
+
+    // 2. DD/MM/YYYY or DD-MM-YYYY or DD.MM.YYYY (e.g., 14/12/2569 or 14/12/2026)
+    m = s.match(/\b([0-9]{1,2})[\/\-.]([0-9]{1,2})[\/\-.]([0-9]{2,4})\b/);
+    if (m) {
+      const d = parseInt(m[1], 10);
+      const mo = parseInt(m[2], 10);
+      const y = normalizeYearToCE(m[3]);
+      if (y >= 2000 && y <= 2100 && mo >= 1 && mo <= 12 && d >= 1 && d <= 31) {
+        return `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      }
+    }
+
+    // 3. Thai / English month name: e.g. 14 ธันวาคม 2569, 14 ธ.ค. 69, 14 Dec 2026
+    m = s.match(/\b([0-9]{1,2})\s*([ก-๙a-zA-Z.]+)\s*([0-9]{2,4})\b/);
+    if (m) {
+      const d = parseInt(m[1], 10);
+      const monKey = m[2].toLowerCase().replace(/\s+/g, '');
+      const moStr = THAI_MONTHS_MAP[monKey] || THAI_MONTHS_MAP[monKey.replace(/\.$/, '')];
+      const y = normalizeYearToCE(m[3]);
+      if (moStr && y >= 2000 && y <= 2100 && d >= 1 && d <= 31) {
+        return `${y}-${moStr}-${String(d).padStart(2, '0')}`;
+      }
+    }
+
+    return '';
+  };
+
+  // ลองแปลงจากค่าวันที่ที่ AI อ่านได้ก่อน
+  const fromAi = tryParseSingleDate(rawDateStr);
+  if (fromAi) return fromAi;
+
+  // หาก AI ไม่ส่งหรือรูปแบบเพี้ยน ให้ค้นหาจากข้อความจริงในบิล (ให้ความสำคัญกับคำระบุวันที่บิล/export/วันที่ออกเอกสาร)
+  const h = cleanDigits(hintText);
+  if (h) {
+    const labeledMatch = h.match(/(?:วันที่ออก|วันที่เอกสาร|วันที่พิมพ์|วันที่บิล|วันที่|Date|Export\s*Date|Doc(?:ument)?\s*Date|Posting\s*Date)\s*[:.\-]?\s*([0-9]{1,4}[\/\-.\s][0-9ก-๙a-zA-Z.]+[\/\-.\s][0-9]{2,4})/i);
+    if (labeledMatch) {
+      const fromLabeled = tryParseSingleDate(labeledMatch[1]);
+      if (fromLabeled) return fromLabeled;
+    }
+
+    // ค้นหาวันที่รูปแบบ DD/MM/YYYY หรือ YYYY-MM-DD หรือ 14 ธ.ค. 2569 ตัวแรกที่พบในหัวเอกสาร
+    const genericMatches = h.match(/(?:\b[0-9]{1,2}[\/\-.][0-9]{1,2}[\/\-.][0-9]{2,4}\b|\b2[0-9]{3}[\/\-.][0-9]{1,2}[\/\-.][0-9]{1,2}\b|\b[0-9]{1,2}\s*(?:ม\.ค\.?|ก\.พ\.?|มี\.ค\.?|เม\.ย\.?|พ\.ค\.?|มิ\.ย\.?|ก\.ค\.?|ส\.ค\.?|ก\.ย\.?|ต\.ค\.?|พ\.ย\.?|ธ\.ค\.?|มกราคม|กุมภาพันธ์|มีนาคม|เมษายน|พฤษภาคม|มิถุนายน|กรกฎาคม|สิงหาคม|กันยายน|ตุลาคม|พฤศจิกายน|ธันวาคม|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s*[0-9]{2,4}\b)/gi);
+    if (genericMatches) {
+      for (const cand of genericMatches) {
+        const parsedCand = tryParseSingleDate(cand);
+        if (parsedCand) return parsedCand;
+      }
+    }
+  }
+
+  return '';
+}
+
+function mapExtractedDepartment(rawDept, hintText = '') {
+  const combined = `${rawDept || ''} ${hintText || ''}`.trim();
+  const lower = combined.toLowerCase();
+  const cleanRaw = String(rawDept || '').trim();
+
+  if (!cleanRaw && !hintText) {
+    return document.getElementById('ocrDefaultDept')?.value || DEPT_OPTIONS[0];
+  }
+
+  // จับคู่เข้าตัวเลือกมาตรฐานของระบบ ถ้าตรงกับบริบทโรงพยาบาล
+  if (/\bopd\b|ผู้ป่วยนอก|outpatient|คลินิก/i.test(lower)) return 'OPD - ผู้ป่วยนอก';
+  if (/\bipd\b|ผู้ป่วยใน|inpatient|หอผู้ป่วย|ward|วอร์ด/i.test(lower)) return 'IPD - ผู้ป่วยใน';
+  if (/\ber\b|ฉุกเฉิน|emergency|อุบัติเหตุ/i.test(lower)) return 'ER - ฉุกเฉิน';
+  if (/\blab\b|ห้องปฏิบัติการ|พยาธิ|โลหิตวิทยา|ตรวจเลือด|laboratory/i.test(lower)) return 'LAB - ห้องปฏิบัติการ';
+  if (/\bpharmacy\b|เภสัช|ห้องยา|จ่ายยา/i.test(lower)) return 'Pharmacy - เภสัชกรรม';
+  if (/\bor\b|ห้องผ่าตัด|ศัลยกรรม|operating|วิสัญญี/i.test(lower)) return 'OR - ห้องผ่าตัด';
+  if (/quality\s*center|ศูนย์คุณภาพ|\bqc\b|\bha\b|\bjci\b/i.test(lower)) return 'Quality Center - ศูนย์คุณภาพ';
+
+  // ถ้าในบิลระบุชื่อแผนก/หน่วยงานเฉพาะอื่น (เช่น รังสีวิทยา, การเงิน, กายภาพบำบัด) ให้เก็บชื่อที่อ่านได้จากบิลตรงๆ
+  if (cleanRaw && cleanRaw !== '-' && cleanRaw.toLowerCase() !== 'unknown') {
+    return cleanRaw;
+  }
+
+  const deptFromHint = String(hintText || '').match(/(?:แผนก|หน่วยงาน|ฝ่าย|กลุ่มงาน|Ward|Department|Dept)\s*[:.\-]?\s*([ก-๙a-zA-Z0-9\s\/\-()]{2,45})/i);
+  if (deptFromHint && deptFromHint[1]) {
+    return deptFromHint[1].trim();
+  }
+
+  return document.getElementById('ocrDefaultDept')?.value || DEPT_OPTIONS[0];
+}
+
 function extractFinalTotalFromHintText(hintText) {
   const txt = String(hintText || '');
   if (!txt) return 0;
@@ -1723,6 +1851,7 @@ function safeParseAiJson(rawText, hintText = '') {
   const match = cleaned.match(/\{[\s\S]*\}/);
   const fallbackHintTotal = extractFinalTotalFromHintText(hintText);
   const fallbackHn = extractHnFromHintText(hintText);
+  const fallbackDate = normalizeBillDate('', hintText) || todayStr;
 
   if (!match) {
     return {
@@ -1730,7 +1859,8 @@ function safeParseAiJson(rawText, hintText = '') {
       hn: fallbackHn,
       ememo_no: '',
       sap_ref: '',
-      bill_date: todayStr,
+      bill_date: fallbackDate,
+      department: mapExtractedDepartment('', hintText),
       line_items: [],
       description: cleaned.slice(0, 150) || 'เอกสารทั่วไป (ไม่ใช่บิลค่าใช้จ่าย)',
       important_info: cleaned.slice(0, 220),
@@ -1753,12 +1883,16 @@ function safeParseAiJson(rawText, hintText = '') {
       ? obj.line_items.map(x => String(x || '').trim()).filter(Boolean)
       : [];
 
+    const extractedDate = normalizeBillDate(obj.bill_date || obj.export_date || obj.date, hintText) || fallbackDate;
+    const extractedDept = mapExtractedDepartment(obj.department || obj.dept, hintText);
+
     return {
       doc_type: isBill ? 'bill' : 'document',
       hn: String(obj.hn || fallbackHn || '').trim(),
       ememo_no: String(obj.ememo_no || obj.invoice_no || '').trim(),
       sap_ref: String(obj.sap_ref || '').trim(),
-      bill_date: obj.bill_date || todayStr,
+      bill_date: extractedDate,
+      department: extractedDept,
       line_items: itemsList,
       description: obj.description || itemsList.join(', ') || '',
       important_info: obj.important_info || obj.summary || obj.description || '',
@@ -1774,12 +1908,16 @@ function safeParseAiJson(rawText, hintText = '') {
     const finalAmt = aiTotal > 0 ? aiTotal : fallbackHintTotal;
     const rawType = pickStr('doc_type').toLowerCase();
     const isBill = rawType === 'bill' || (rawType !== 'document' && finalAmt > 0);
+    const rawDate = pickStr('bill_date') || pickStr('export_date') || pickStr('date');
+    const rawDept = pickStr('department') || pickStr('dept');
+
     return {
       doc_type: isBill ? 'bill' : 'document',
       hn: pickStr('hn') || fallbackHn,
       ememo_no: pickStr('ememo_no') || pickStr('invoice_no'),
       sap_ref: pickStr('sap_ref'),
-      bill_date: pickStr('bill_date') || todayStr,
+      bill_date: normalizeBillDate(rawDate, hintText) || fallbackDate,
+      department: mapExtractedDepartment(rawDept, hintText),
       line_items: [],
       description: pickStr('description') || 'รายการจากเอกสาร',
       important_info: pickStr('important_info') || pickStr('description') || '',
@@ -1791,12 +1929,14 @@ function safeParseAiJson(rawText, hintText = '') {
 async function callVisionAiOnImage(cfg, imageDataUrl, hintText = '') {
   const promptText =
     'อ่านเอกสารนี้แล้วตอบเป็น JSON บรรทัดเดียวเท่านั้น ห้ามมีข้อความอื่น:\n' +
-    '{"doc_type":"bill หรือ document","hn":"","ememo_no":"","sap_ref":"","bill_date":"YYYY-MM-DD","line_items":["รายการที่ 1","รายการที่ 2"],"description":"สรุปรายการค่าใช้จ่าย","important_info":"สรุปสาระสำคัญของ e-Memo / SAP e-Memo","net_total":0}\n' +
+    '{"doc_type":"bill หรือ document","hn":"","ememo_no":"","sap_ref":"","bill_date":"YYYY-MM-DD","department":"","line_items":["รายการที่ 1","รายการที่ 2"],"description":"สรุปรายการค่าใช้จ่าย","important_info":"สรุปสาระสำคัญของ e-Memo / SAP e-Memo","net_total":0}\n' +
     'กฎบังคับที่ต้องทำตามอย่างเคร่งครัด:\n' +
     '1) แยกประเภท doc_type: ถ้าเป็นบิล/ใบแจ้งหนี้/ใบเสร็จ/e-Memo ขออนุมัติค่าใช้จ่ายที่มีตารางยอดเงิน ให้ตั้งเป็น "bill" ถ้าเป็นเอกสารประกอบทั่วไปที่ไม่มีรายการเงินให้ตั้งเป็น "document" และ net_total = 0\n' +
-    '2) ช่อง net_total: ให้อ่านเฉพาะ "ยอดเงินสุทธิบรรทัดสุดท้ายจริงๆ" เท่านั้น (เช่น ตัวเลขสุดท้ายในคอลัมน์ "จำนวนเงิน" ตรงบรรทัด "รวมทั้งหมด" / "รวมเงินทั้งสิ้น" / "ยอดสุทธิ" / "Net Total" / "Grand Total") ห้ามเอายอดย่อยรายบรรทัดหรือตัวเลขกลางตารางมาใส่เด็ดขาด\n' +
-    '3) ช่อง line_items และ description: ลิสต์รายการค่าใช้จ่ายที่ปรากฏในเอกสารเป็นรายละเอียด\n' +
-    '4) ช่อง hn, ememo_no, sap_ref และความเป็นส่วนตัว (สำคัญมาก): ให้ดึงรหัส HN ของผู้ป่วย (เพื่อใช้ตรวจสอบความถูกต้องกับบิล), เลขที่อ้างอิงเอกสาร e-Memo (ememo_no) และเลขที่ SAP e-Memo (sap_ref) เท่านั้น แต่ห้ามดึงชื่อ-นามสกุลผู้ป่วย/ลูกค้า, เลขบัตรประชาชน, เบอร์โทร หรือที่อยู่มาใส่เด็ดขาด' +
+    '2) ช่อง bill_date (สำคัญมาก): ให้อ่าน "วันที่ วัน เดือน ปี ที่ระบุอยู่ในบิลจริง" หรือวันที่เอกสาร/วันที่ Export ออกจากระบบบิล (เช่น วันที่ออกใบแจ้งหนี้, วันที่พิมพ์, Date, Export Date) หากในบิลเป็นปี พ.ศ. (เช่น 2569) ให้แปลงเป็นปี ค.ศ. รูปแบบ YYYY-MM-DD (เช่น 2026-12-14) ห้ามเดาเป็นวันที่ปัจจุบันเอง\n' +
+    '3) ช่อง department: สกัดชื่อแผนก / หน่วยงาน / ฝ่าย / หอผู้ป่วย (เช่น OPD, IPD, ER, LAB, Pharmacy, OR, รังสีวิทยา) ที่ปรากฏในหัวบิลหรือเอกสารออกมาตรงๆ\n' +
+    '4) ช่อง net_total: ให้อ่านเฉพาะ "ยอดเงินสุทธิบรรทัดสุดท้ายจริงๆ" เท่านั้น (เช่น ตัวเลขสุดท้ายในคอลัมน์ "จำนวนเงิน" ตรงบรรทัด "รวมทั้งหมด" / "รวมเงินทั้งสิ้น" / "ยอดสุทธิ" / "Net Total" / "Grand Total") ห้ามเอายอดย่อยรายบรรทัดหรือตัวเลขกลางตารางมาใส่เด็ดขาด\n' +
+    '5) ช่อง line_items และ description: ลิสต์รายการค่าใช้จ่ายที่ปรากฏในเอกสารเป็นรายละเอียด\n' +
+    '6) ช่อง hn, ememo_no, sap_ref และความเป็นส่วนตัว (สำคัญมาก): ให้ดึงรหัส HN ของผู้ป่วย (เพื่อใช้ตรวจสอบความถูกต้องกับบิล), เลขที่อ้างอิงเอกสาร e-Memo (ememo_no) และเลขที่ SAP e-Memo (sap_ref) เท่านั้น แต่ห้ามดึงชื่อ-นามสกุลผู้ป่วย/ลูกค้า, เลขบัตรประชาชน, เบอร์โทร หรือที่อยู่มาใส่เด็ดขาด' +
     (hintText ? `\nข้อความในเอกสาร:\n${hintText.slice(0, 1500)}` : '');
 
   if (cfg.provider === 'gemini') {
@@ -1982,6 +2122,7 @@ async function processBillWithAI() {
             fileName: f.name,
             pageLabel,
             date: parsed.bill_date || todayStr,
+            department: parsed.department || '',
             hn: parsed.hn || '',
             ememoNo: parsed.ememo_no || '',
             sapRef: parsed.sap_ref || '',
@@ -1997,7 +2138,7 @@ async function processBillWithAI() {
             ememoNo: parsed.ememo_no || '',
             sapRef: parsed.sap_ref || '',
             hubOwner: 'RM',
-            dept: document.getElementById('ocrDefaultDept')?.value || DEPT_OPTIONS[0],
+            dept: parsed.department || document.getElementById('ocrDefaultDept')?.value || DEPT_OPTIONS[0],
             category: defaultCat,
             subItem: catObj?.subItems?.[0] || 'ค่ารักษาเพิ่มเติม',
             impactType: document.getElementById('ocrDefaultImpactType')?.value || 'Actual Cost',
@@ -2101,7 +2242,7 @@ function promoteDocToBill(docIdx) {
     ememoNo: doc.ememoNo || '',
     sapRef: doc.sapRef || '',
     hubOwner: 'RM',
-    dept: document.getElementById('ocrDefaultDept')?.value || DEPT_OPTIONS[0],
+    dept: doc.department || document.getElementById('ocrDefaultDept')?.value || DEPT_OPTIONS[0],
     category: defaultCat,
     subItem: catObj?.subItems?.[0] || 'ค่ารักษาเพิ่มเติม',
     impactType: document.getElementById('ocrDefaultImpactType')?.value || 'Actual Cost',
@@ -2153,7 +2294,8 @@ function renderOcrStagingTable() {
     tbody.innerHTML = stagedOcrBills.map((b, idx) => {
       const catOpts = costCategories.map(c => `<option value="${escapeHtml(c.name)}" ${b.category === c.name ? 'selected' : ''}>${escapeHtml(c.name)}</option>`).join('');
       const impOpts = FINANCIAL_IMPACT_TYPES.map(i => `<option value="${i.value}" ${b.impactType === i.value ? 'selected' : ''}>${i.label}</option>`).join('');
-      const deptOpts = DEPT_OPTIONS.map(d => `<option value="${d}" ${b.dept === d ? 'selected' : ''}>${d}</option>`).join('');
+      const allDeptChoices = (b.dept && !DEPT_OPTIONS.includes(b.dept)) ? [b.dept, ...DEPT_OPTIONS] : DEPT_OPTIONS;
+      const deptOpts = allDeptChoices.map(d => `<option value="${escapeHtml(d)}" ${b.dept === d ? 'selected' : ''}>${escapeHtml(d)}</option>`).join('');
 
       return `
         <tr class="hover:bg-slate-50">
@@ -2254,7 +2396,7 @@ function addEmptyOcrRow() {
   stagedOcrBills.push({
     caseId: document.getElementById('ocrTargetCaseId')?.value.trim().toUpperCase() || generateNextCaseId(stagedOcrBills.length + 1),
     date: todayStr, hn: '', ememoNo: '', sapRef: '', hubOwner: 'RM',
-    dept: document.getElementById('ocrDefaultDept')?.value || DEPT_OPTIONS[0],
+    dept: d.department || document.getElementById('ocrDefaultDept')?.value || DEPT_OPTIONS[0],
     category: defaultCat, subItem: catObj?.subItems?.[0] || '',
     impactType: document.getElementById('ocrDefaultImpactType')?.value || 'Actual Cost',
     desc: '', total: 0,
