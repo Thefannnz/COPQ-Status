@@ -1,6 +1,6 @@
 // ==================== COPQ STATUS — INPUT DATA HUB (v4.2 Separate Notify/Export & Granular Delete) ====================
-const APP_BRANCH_PATH = 'v.4.1.10';
-const APP_VERSION_LABEL = 'v.4.1.10 • Case & Cost Relational';
+const APP_BRANCH_PATH = 'v.4.1.11';
+const APP_VERSION_LABEL = 'v.4.1.11 • Case & Cost Relational';
 
 if (typeof lucide !== 'undefined') {
   lucide.createIcons();
@@ -1820,22 +1820,85 @@ function mapExtractedDepartment(rawDept, hintText = '') {
   return document.getElementById('ocrDefaultDept')?.value || DEPT_OPTIONS[0];
 }
 
+function parseThaiBahtWords(text) {
+  const clean = String(text || '').replace(/[\s*\-()]/g, '');
+  const m = clean.match(/([ศูนย์หนึ่งเอ็ดสองยี่สามสี่ห้าหกเจ็ดแปดเก้าสิบร้อยพันหมื่นแสนล้าน]+บาท(?:[ศูนย์หนึ่งเอ็ดสองยี่สามสี่ห้าหกเจ็ดแปดเก้าสิบ]+สตางค์|ถ้วน)?)/);
+  if (!m) return 0;
+  const digitMap = { 'ศูนย์': 0, 'หนึ่ง': 1, 'เอ็ด': 1, 'สอง': 2, 'ยี่': 2, 'สาม': 3, 'สี่': 4, 'ห้า': 5, 'หก': 6, 'เจ็ด': 7, 'แปด': 8, 'เก้า': 9 };
+  const unitMap = { 'สิบ': 10, 'ร้อย': 100, 'พัน': 1000, 'หมื่น': 10000, 'แสน': 100000 };
+
+  const parseSegment = (seg) => {
+    let total = 0;
+    let currentDigit = 0;
+    let hasDigit = false;
+    const tokens = seg.match(/(ศูนย์|หนึ่ง|เอ็ด|สอง|ยี่|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า|สิบ|ร้อย|พัน|หมื่น|แสน)/g) || [];
+    for (const tk of tokens) {
+      if (tk in digitMap) {
+        currentDigit = digitMap[tk];
+        hasDigit = true;
+      } else if (tk in unitMap) {
+        const mult = unitMap[tk];
+        total += (hasDigit ? currentDigit : 1) * mult;
+        currentDigit = 0;
+        hasDigit = false;
+      }
+    }
+    if (hasDigit) total += currentDigit;
+    return total;
+  };
+
+  const parts = m[1].split('บาท');
+  const bahtPart = parts[0] || '';
+  const satangPart = (parts[1] || '').replace('ถ้วน', '').replace('สตางค์', '');
+
+  let bahtVal = 0;
+  const millionSplit = bahtPart.split('ล้าน');
+  if (millionSplit.length > 1) {
+    for (let i = 0; i < millionSplit.length - 1; i++) {
+      bahtVal = (bahtVal + parseSegment(millionSplit[i])) * 1000000;
+    }
+    bahtVal += parseSegment(millionSplit[millionSplit.length - 1]);
+  } else {
+    bahtVal = parseSegment(bahtPart);
+  }
+  const satangVal = satangPart ? parseSegment(satangPart) / 100 : 0;
+  return Math.round((bahtVal + satangVal) * 100) / 100;
+}
+
 function extractFinalTotalFromHintText(hintText) {
   const txt = String(hintText || '');
   if (!txt) return 0;
-  const patterns = [
-    /(?:รวมทั้งหมด|รวมเงินทั้งสิ้น|จำนวนเงินสุทธิ|ยอดเงินสุทธิ|ยอดรวมสุทธิ|รวมสุทธิ|Grand\s*Total|Net\s*Total|Total\s*Amount)[^0-9\n]{0,30}([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)/gi,
-    /จำนวนเงิน[\s\S]{0,120}?รวมทั้งหมด[^0-9\n]{0,25}([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)/gi
-  ];
-  let lastMatchedVal = 0;
-  for (const re of patterns) {
-    let m;
-    while ((m = re.exec(txt)) !== null) {
-      const val = parseAmount(m[1]);
-      if (val > 0) lastMatchedVal = val;
+
+  // 1. ตรวจจับแถว "จำนวนเงิน / Total Amount in letters" คู่กับ "รวมทั้งหมด / Total" (ตามรูปแบบฟอร์มโรงพยาบาล)
+  const blockMatch = txt.match(/จำนวนเงิน[\s\S]{0,160}?รวมทั้งหมด(?:\s*Total)?([^\n]{0,140})/i);
+  if (blockMatch) {
+    const nums = (blockMatch[1].match(/[0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]{2})|[0-9]+\.[0-9]{2}/g) || [])
+      .map(parseAmount)
+      .filter(v => v > 0);
+    if (nums.length > 0) {
+      // ในแถวรวมทั้งหมด มี 3 ช่อง (ยอดรวม | ส่วนลด/0.00 | ยอดสุทธิขวาสุด) -> ตัวเลขสุดท้ายในแถวนี้คือยอดสุทธิ
+      return nums[nums.length - 1];
     }
-    if (lastMatchedVal > 0) return lastMatchedVal;
   }
+
+  // 2. ตรวจจับคำว่า "รวมทั้งหมด" หรือ "รวมทั้งหมด Total" แล้วดึงตัวเลขที่อยู่ติดกันในแถวนั้น (ไม่ใช่บรรทัดล่างสุดอย่าง Self-Pay)
+  const totalRowRegex = /(?:รวมทั้งหมด(?:\s*Total)?|รวมเงินทั้งสิ้น|จำนวนเงินสุทธิ|ยอดเงินสุทธิ|ยอดรวมสุทธิ|Grand\s*Total|Net\s*Total)([^\n]{0,120})/gi;
+  let m;
+  let foundRowVal = 0;
+  while ((m = totalRowRegex.exec(txt)) !== null) {
+    const nums = (m[1].match(/[0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]{2})|[0-9]+\.[0-9]{2}/g) || [])
+      .map(parseAmount)
+      .filter(v => v > 0);
+    if (nums.length > 0) {
+      foundRowVal = nums[nums.length - 1];
+    }
+  }
+  if (foundRowVal > 0) return foundRowVal;
+
+  // 3. แปลงยอดเงินตัวอักษรภาษาไทยใต้ "Total Amount in letters" (เช่น **สามแสนหนึ่งหมื่นเจ็ดพันแปดร้อยสามบาทถ้วน**) มาเป็นตัวเลขยืนยัน
+  const thaiWordVal = parseThaiBahtWords(txt);
+  if (thaiWordVal > 0) return thaiWordVal;
+
   return 0;
 }
 
@@ -1877,7 +1940,8 @@ function safeParseAiJson(rawText, hintText = '') {
     const obj = JSON.parse(jsonStr);
     const rawType = String(obj.doc_type || '').toLowerCase().trim();
     const aiTotal = parseAmount(obj.net_total ?? obj.grand_total ?? obj.total_amount);
-    const finalAmt = aiTotal > 0 ? aiTotal : fallbackHintTotal;
+    const hasExplicitTotalRow = /(?:จำนวนเงิน[\s\S]{0,140}?รวมทั้งหมด|Total\s*Amount\s*in\s*letters|รวมทั้งหมด\s*Total)/i.test(hintText || '');
+    const finalAmt = (hasExplicitTotalRow && fallbackHintTotal > 0) ? fallbackHintTotal : (aiTotal > 0 ? aiTotal : fallbackHintTotal);
     const isBill = rawType === 'bill' || (rawType !== 'document' && finalAmt > 0);
     const itemsList = Array.isArray(obj.line_items)
       ? obj.line_items.map(x => String(x || '').trim()).filter(Boolean)
@@ -1934,7 +1998,7 @@ async function callVisionAiOnImage(cfg, imageDataUrl, hintText = '') {
     '1) แยกประเภท doc_type: ถ้าเป็นบิล/ใบแจ้งหนี้/ใบเสร็จ/e-Memo ขออนุมัติค่าใช้จ่ายที่มีตารางยอดเงิน ให้ตั้งเป็น "bill" ถ้าเป็นเอกสารประกอบทั่วไปที่ไม่มีรายการเงินให้ตั้งเป็น "document" และ net_total = 0\n' +
     '2) ช่อง bill_date (สำคัญมาก): ให้อ่าน "วันที่ วัน เดือน ปี ที่ระบุอยู่ในบิลจริง" หรือวันที่เอกสาร/วันที่ Export ออกจากระบบบิล (เช่น วันที่ออกใบแจ้งหนี้, วันที่พิมพ์, Date, Export Date) หากในบิลเป็นปี พ.ศ. (เช่น 2569) ให้แปลงเป็นปี ค.ศ. รูปแบบ YYYY-MM-DD (เช่น 2026-12-14) ห้ามเดาเป็นวันที่ปัจจุบันเอง\n' +
     '3) ช่อง department: สกัดชื่อแผนก / หน่วยงาน / ฝ่าย / หอผู้ป่วย (เช่น OPD, IPD, ER, LAB, Pharmacy, OR, รังสีวิทยา) ที่ปรากฏในหัวบิลหรือเอกสารออกมาตรงๆ\n' +
-    '4) ช่อง net_total: ให้อ่านเฉพาะ "ยอดเงินสุทธิบรรทัดสุดท้ายจริงๆ" เท่านั้น (เช่น ตัวเลขสุดท้ายในคอลัมน์ "จำนวนเงิน" ตรงบรรทัด "รวมทั้งหมด" / "รวมเงินทั้งสิ้น" / "ยอดสุทธิ" / "Net Total" / "Grand Total") ห้ามเอายอดย่อยรายบรรทัดหรือตัวเลขกลางตารางมาใส่เด็ดขาด\n' +
+    '4) ช่อง net_total (สำคัญมาก — ห้ามอ่านผิดบรรทัด): ให้มองหาแถบแถวที่มีคำว่า "จำนวนเงิน / Total Amount in letters" ด้านซ้าย และคำว่า "รวมทั้งหมด / Total" ตรงกลาง แล้วอ่านตัวเลขเงินในแถว "รวมทั้งหมด Total" นั้น (หากมี 3 ช่อง เช่น 317,803.00 | 0.00 | 317,803.00 ให้เอาตัวเลขช่องขวาสุดของแถวรวมทั้งหมด และตรวจสอบให้ตรงกับยอดตัวอักษรภาษาไทยใต้ Total Amount in letters เช่น **...บาทถ้วน**) ห้ามไปเอาตัวเลขจากบรรทัดล่างสุดอย่าง Self-Pay หรือบรรทัดท้ายกระดาษมาใส่เด็ดขาด\n' +
     '5) ช่อง line_items และ description: ลิสต์รายการค่าใช้จ่ายที่ปรากฏในเอกสารเป็นรายละเอียด\n' +
     '6) ช่อง hn, ememo_no, sap_ref และความเป็นส่วนตัว (สำคัญมาก): ให้ดึงรหัส HN ของผู้ป่วย (เพื่อใช้ตรวจสอบความถูกต้องกับบิล), เลขที่อ้างอิงเอกสาร e-Memo (ememo_no) และเลขที่ SAP e-Memo (sap_ref) เท่านั้น แต่ห้ามดึงชื่อ-นามสกุลผู้ป่วย/ลูกค้า, เลขบัตรประชาชน, เบอร์โทร หรือที่อยู่มาใส่เด็ดขาด' +
     (hintText ? `\nข้อความในเอกสาร:\n${hintText.slice(0, 1500)}` : '');
