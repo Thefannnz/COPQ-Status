@@ -32,7 +32,7 @@
             <h1 class="text-base sm:text-xl font-bold tracking-tight">COPQ Status — Input Data Hub</h1>
             <span id="appVersionBadge"
               class="text-[11px] font-semibold bg-amber-400/20 text-amber-200 border border-amber-300/40 px-2 py-0.5 rounded-full">
-              Branch: v.4.1.7 • Case &amp; Cost Relational
+              Branch: v.4.1.8 • Case &amp; Cost Relational
             </span>
           </div>
           <p class="text-[11px] sm:text-xs text-blue-200">ระบบบันทึกข้อมูล 2 ส่วนเชื่อมด้วย Case ID (1 Case Log + Multi
@@ -478,6 +478,11 @@
             <p class="text-xs text-slate-500 mt-0.5" id="ocrDeptBreakdown"></p>
           </div>
           <div class="flex items-center gap-2">
+            <button type="button" onclick="runManualDedupeOnStaging()"
+              class="text-xs font-medium bg-blue-50 hover:bg-blue-100 text-[#1B3668] border border-blue-200 px-3 py-1.5 rounded-lg"
+              title="ตรวจสอบและรวบบิลที่มีเลขที่ e-Memo / SAP / HN และยอดเงินซ้ำกันให้เหลือรายการเดียว">
+              รวบบิลซ้ำ
+            </button>
             <button type="button" onclick="addEmptyOcrRow()"
               class="text-xs font-medium bg-slate-100 hover:bg-slate-200 text-slate-700 px-3 py-1.5 rounded-lg">
               + เพิ่มแถวบิลเอง
@@ -1118,7 +1123,7 @@
     </div>
   </div>
 
-  <script src="app.js?v=4.1.7"></script>
+  <script src="app.js?v=4.1.8"></script>
 </body>
 
 </html>

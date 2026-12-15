@@ -1,6 +1,6 @@
 // ==================== COPQ STATUS — INPUT DATA HUB (v4.2 Separate Notify/Export & Granular Delete) ====================
-const APP_BRANCH_PATH = 'v.4.1.7';
-const APP_VERSION_LABEL = 'v.4.1.7 • Case & Cost Relational';
+const APP_BRANCH_PATH = 'v.4.1.8';
+const APP_VERSION_LABEL = 'v.4.1.8 • Case & Cost Relational';
 
 if (typeof lucide !== 'undefined') {
   lucide.createIcons();
@@ -1854,6 +1854,83 @@ function buildMemoReferenceTag(ememoNo, sapRef, fallbackLabel) {
   return parts.length ? parts.join(' | ') : fallbackLabel;
 }
 
+
+// ==================== DUPLICATE BILL DETECTION & CONSOLIDATION ====================
+function buildBillDedupeKey(b) {
+  const norm = (v) => String(v || '').trim().toUpperCase().replace(/\s+/g, '');
+  const hn = norm(b.hn);
+  const ememo = norm(b.ememoNo);
+  const sap = norm(b.sapRef);
+  const amt = parseAmount(b.total).toFixed(2);
+  const date = norm(b.date);
+
+  if (ememo && sap) return `EMEMO_SAP:${ememo}|${sap}|${amt}`;
+  if (ememo) return `EMEMO:${ememo}|${hn}|${amt}`;
+  if (sap) return `SAP:${sap}|${hn}|${amt}`;
+  if (hn && parseAmount(b.total) > 0) return `HN_AMT:${hn}|${date}|${amt}`;
+
+  const descFingerprint = String(b.desc || '')
+    .replace(/\[[^\]]*\]/g, '')
+    .replace(/\(หน้า\s*\d+\)/g, '')
+    .replace(/\s+/g, '')
+    .toLowerCase()
+    .slice(0, 60);
+  if (descFingerprint && parseAmount(b.total) > 0) {
+    return `DESC_AMT:${date}|${amt}|${descFingerprint}`;
+  }
+  return '';
+}
+
+function consolidateDuplicateOcrBills(billsList) {
+  const merged = [];
+  const keyToIndex = new Map();
+  let mergedCount = 0;
+
+  for (const item of billsList) {
+    const key = buildBillDedupeKey(item);
+    if (key && keyToIndex.has(key)) {
+      const targetIdx = keyToIndex.get(key);
+      const target = merged[targetIdx];
+      mergedCount++;
+
+      if (!target.hn && item.hn) target.hn = item.hn;
+      if (!target.ememoNo && item.ememoNo) target.ememoNo = item.ememoNo;
+      if (!target.sapRef && item.sapRef) target.sapRef = item.sapRef;
+
+      const existingSources = target._mergedPages || [target._pageTag || 'หน้า 1'];
+      const newPageTag = item._pageTag || 'อีกหน้า';
+      if (!existingSources.includes(newPageTag)) {
+        existingSources.push(newPageTag);
+      }
+      target._mergedPages = existingSources;
+
+      const cleanTargetDesc = String(target.desc || '').replace(/\s*\[รวบจากบิลซ้ำ:[^\]]*\]$/, '').trim();
+      target.desc = `${cleanTargetDesc} [รวบจากบิลซ้ำ: ${existingSources.join(', ')}]`;
+    } else {
+      const clone = {
+        ...item,
+        _mergedPages: [item._pageTag || 'หน้า 1']
+      };
+      if (key) keyToIndex.set(key, merged.length);
+      merged.push(clone);
+    }
+  }
+
+  return { consolidated: merged, mergedCount };
+}
+
+function runManualDedupeOnStaging() {
+  const before = stagedOcrBills.length;
+  const { consolidated, mergedCount } = consolidateDuplicateOcrBills(stagedOcrBills);
+  stagedOcrBills = consolidated;
+  renderOcrStagingTable();
+  if (mergedCount > 0) {
+    triggerOutlookToast(`รวบบิลที่ซ้ำกันเรียบร้อยแล้ว (${before} → ${stagedOcrBills.length} รายการ, ตัดซ้ำออก ${mergedCount} รายการ)`);
+  } else {
+    triggerOutlookToast('ตรวจสอบแล้ว ไม่พบบิลที่ซ้ำกันเพิ่มเติมครับ');
+  }
+}
+
 async function processBillWithAI() {
   const cfg = getAiConfig();
   const statusEl = document.getElementById('ocrExtractStatus');
@@ -1926,14 +2003,21 @@ async function processBillWithAI() {
             impactType: document.getElementById('ocrDefaultImpactType')?.value || 'Actual Cost',
             desc: `[${memoRef}${pageSuffix}] ${lineItemsDetail}`.trim(),
             total: parseAmount(parsed.total_amount),
-            owner: document.getElementById('ocrDefaultOwner')?.value || 'หัวหน้าหน่วยงานที่เกี่ยวข้อง'
+            owner: document.getElementById('ocrDefaultOwner')?.value || 'หัวหน้าหน่วยงานที่เกี่ยวข้อง',
+            _pageTag: `${f.name} (${pageLabel})`
           });
         }
       }
     }
 
+    const dedupeRes = consolidateDuplicateOcrBills(stagedOcrBills);
+    stagedOcrBills = dedupeRes.consolidated;
+    const dedupeNote = dedupeRes.mergedCount > 0
+      ? ` • รวบบิลซ้ำอัตโนมัติ ${dedupeRes.mergedCount} รายการ`
+      : '';
+
     renderOcrStagingTable();
-    statusEl.innerHTML = `<span class="text-emerald-600 font-medium">✓ สกัดยอดสุทธิสำเร็จ: บิลค่าใช้จ่าย ${stagedOcrBills.length} รายการ | เอกสารประกอบ ${stagedOcrDocs.length} รายการ</span>`;
+    statusEl.innerHTML = `<span class="text-emerald-600 font-medium">✓ สกัดยอดสุทธิสำเร็จ: บิลค่าใช้จ่าย ${stagedOcrBills.length} รายการ${dedupeNote} | เอกสารประกอบ ${stagedOcrDocs.length} รายการ</span>`;
   } catch (err) {
     statusEl.innerHTML = `<span class="text-[#AE232A] font-medium">เกิดข้อผิดพลาด: ${escapeHtml(err.message)}</span>`;
   } finally {
