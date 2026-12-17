@@ -1,6 +1,6 @@
 // ==================== COPQ STATUS — INPUT DATA HUB (v4.2 Separate Notify/Export & Granular Delete) ====================
-const APP_BRANCH_PATH = 'v.4.1.11';
-const APP_VERSION_LABEL = 'v.4.1.11 • Case & Cost Relational';
+const APP_BRANCH_PATH = 'v.4.1.12';
+const APP_VERSION_LABEL = 'v.4.1.12 • Case & Cost Relational';
 
 if (typeof lucide !== 'undefined') {
   lucide.createIcons();
@@ -1544,45 +1544,132 @@ async function clearAllRecords() {
 }
 
 // ==================== AI BILL OCR ====================
-function handleOcrFile(event) {
-  const files = Array.from(event.target.files || []);
-  if (!files.length) return;
-  ocrSelectedFiles.push(...files);
+function isSupportedOcrFile(file) {
+  if (!file) return false;
+  const name = String(file.name || '').toLowerCase();
+  const type = String(file.type || '').toLowerCase();
+  return type.startsWith('image/') || type === 'application/pdf' || name.endsWith('.pdf') || /\.(jpg|jpeg|png|webp|gif|bmp)$/i.test(name);
+}
 
+function renderOcrSelectedFilesUI() {
   const box = document.getElementById('ocrFileListBox');
-  box.classList.remove('hidden');
-  box.innerHTML = ocrSelectedFiles.map((f, i) => `
-    <div class="flex items-center justify-between text-xs px-2.5 py-1.5 bg-white border rounded">
-      <span class="truncate">${i + 1}. ${escapeHtml(f.name)} (${f.type === 'application/pdf' ? 'PDF' : 'Image'})</span>
-      <button type="button" onclick="removeSelectedOcrFile(${i})" class="text-slate-400 hover:text-[#AE232A] ml-2 font-bold">✕</button>
-    </div>
-  `).join('');
-
-  const firstFile = ocrSelectedFiles[0];
   const previewBox = document.getElementById('ocrPreviewBox');
-  if (firstFile && firstFile.type.startsWith('image/')) {
-    const reader = new FileReader();
-    reader.onload = e => {
-      previewBox.innerHTML = `<img src="${e.target.result}" class="max-h-48 object-contain rounded" />`;
-    };
-    reader.readAsDataURL(firstFile);
-  } else if (firstFile) {
-    previewBox.innerHTML = `<div class="p-4 text-center text-xs text-[#1B3668] font-medium">📄 เลือกไฟล์ PDF: ${escapeHtml(firstFile.name)} (พร้อมแปลงเป็นภาพและสกัดข้อมูล)</div>`;
+  const runBtn = document.getElementById('btnRunAi');
+  const clearBtn = document.getElementById('btnClearOcrFiles');
+  const statusEl = document.getElementById('ocrExtractStatus');
+
+  if (!ocrSelectedFiles.length) {
+    if (box) {
+      box.innerHTML = '';
+      box.classList.add('hidden');
+    }
+    if (previewBox) {
+      previewBox.innerHTML = '<span class="text-xs text-slate-400">ตัวอย่างไฟล์ที่อัปโหลดจะแสดงที่นี่</span>';
+    }
+    if (runBtn) runBtn.disabled = true;
+    if (clearBtn) clearBtn.disabled = true;
+    if (statusEl) statusEl.textContent = '';
+    return;
   }
 
-  document.getElementById('btnRunAi').disabled = false;
-  const clearBtn = document.getElementById('btnClearOcrFiles');
+  if (box) {
+    box.classList.remove('hidden');
+    box.innerHTML = ocrSelectedFiles.map((f, i) => {
+      const isPdf = f.type === 'application/pdf' || String(f.name || '').toLowerCase().endsWith('.pdf');
+      return `
+        <div class="flex items-center justify-between text-xs px-2.5 py-1.5 bg-white border rounded hover:bg-slate-50">
+          <span class="truncate pr-2">${i + 1}. ${escapeHtml(f.name)} (${isPdf ? 'PDF' : 'Image'})</span>
+          <button type="button" onclick="removeSelectedOcrFile(${i})"
+            class="shrink-0 w-5 h-5 flex items-center justify-center rounded text-slate-500 hover:text-white hover:bg-[#AE232A] font-bold transition"
+            title="ลบไฟล์นี้">✕</button>
+        </div>
+      `;
+    }).join('');
+  }
+
+  const firstFile = ocrSelectedFiles[0];
+  if (previewBox && firstFile) {
+    if (firstFile.type && firstFile.type.startsWith('image/')) {
+      const reader = new FileReader();
+      reader.onload = e => {
+        previewBox.innerHTML = `<img src="${e.target.result}" class="max-h-48 object-contain rounded" />`;
+      };
+      reader.readAsDataURL(firstFile);
+    } else {
+      previewBox.innerHTML = `<div class="p-4 text-center text-xs text-[#1B3668] font-medium">📄 เลือกไฟล์ PDF: ${escapeHtml(firstFile.name)} (พร้อมแปลงเป็นภาพและสกัดข้อมูล)</div>`;
+    }
+  }
+
+  if (runBtn) runBtn.disabled = false;
   if (clearBtn) clearBtn.disabled = false;
-  document.getElementById('ocrExtractStatus').textContent = `พร้อมวิเคราะห์ ${ocrSelectedFiles.length} ไฟล์`;
+  if (statusEl) statusEl.textContent = `พร้อมวิเคราะห์ ${ocrSelectedFiles.length} ไฟล์`;
+}
+
+function addFilesToOcrQueue(fileList) {
+  const incoming = Array.from(fileList || []).filter(isSupportedOcrFile);
+  if (!incoming.length) return;
+  ocrSelectedFiles.push(...incoming);
+  renderOcrSelectedFilesUI();
+}
+
+function handleOcrFile(event) {
+  const files = event?.target?.files;
+  addFilesToOcrQueue(files);
+  if (event?.target) {
+    event.target.value = '';
+  }
 }
 
 function removeSelectedOcrFile(idx) {
+  if (idx < 0 || idx >= ocrSelectedFiles.length) return;
   ocrSelectedFiles.splice(idx, 1);
   if (!ocrSelectedFiles.length) {
     clearAllOcrFiles();
   } else {
-    handleOcrFile({ target: { files: [] } });
+    renderOcrSelectedFilesUI();
   }
+}
+
+function initOcrDragAndDrop() {
+  const dropZone = document.getElementById('ocrDropZone');
+  if (!dropZone || dropZone.dataset.dndBound === '1') return;
+  dropZone.dataset.dndBound = '1';
+
+  ['dragenter', 'dragover'].forEach(evtName => {
+    dropZone.addEventListener(evtName, (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      dropZone.classList.add('border-[#1B3668]', 'bg-blue-50/70');
+      dropZone.classList.remove('border-slate-300', 'bg-slate-50');
+    });
+  });
+
+  ['dragleave', 'dragend'].forEach(evtName => {
+    dropZone.addEventListener(evtName, (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      dropZone.classList.remove('border-[#1B3668]', 'bg-blue-50/70');
+      dropZone.classList.add('border-slate-300', 'bg-slate-50');
+    });
+  });
+
+  dropZone.addEventListener('drop', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    dropZone.classList.remove('border-[#1B3668]', 'bg-blue-50/70');
+    dropZone.classList.add('border-slate-300', 'bg-slate-50');
+
+    const dtFiles = e.dataTransfer?.files;
+    if (dtFiles && dtFiles.length > 0) {
+      addFilesToOcrQueue(dtFiles);
+    }
+  });
+}
+
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', initOcrDragAndDrop);
+} else {
+  initOcrDragAndDrop();
 }
 
 function clearAllOcrFiles() {

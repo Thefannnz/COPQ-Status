@@ -32,7 +32,7 @@
             <h1 class="text-base sm:text-xl font-bold tracking-tight">COPQ Status — Input Data Hub</h1>
             <span id="appVersionBadge"
               class="text-[11px] font-semibold bg-amber-400/20 text-amber-200 border border-amber-300/40 px-2 py-0.5 rounded-full">
-              Branch: v.4.1.11 • Case &amp; Cost Relational
+              Branch: v.4.1.12 • Case &amp; Cost Relational
             </span>
           </div>
           <p class="text-[11px] sm:text-xs text-blue-200">ระบบบันทึกข้อมูล 2 ส่วนเชื่อมด้วย Case ID (1 Case Log + Multi
@@ -380,11 +380,11 @@
 
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <div class="lg:col-span-5 space-y-4">
-          <label
-            class="border-2 border-dashed border-slate-300 hover:border-[#1B3668] rounded-xl p-5 flex flex-col items-center justify-center text-center cursor-pointer bg-slate-50 transition">
-            <i data-lucide="files" class="w-9 h-9 text-[#1B3668] mb-2"></i>
-            <span class="text-sm font-semibold text-slate-700">เลือกไฟล์บิล / ใบเสร็จ (อัปโหลดได้หลายไฟล์)</span>
-            <span class="text-xs text-slate-500 mt-1">รองรับ JPG, PNG, WEBP และ PDF</span>
+          <label id="ocrDropZone"
+            class="border-2 border-dashed border-slate-300 hover:border-[#1B3668] rounded-xl p-5 flex flex-col items-center justify-center text-center cursor-pointer bg-slate-50 transition select-none">
+            <i data-lucide="files" class="w-9 h-9 text-[#1B3668] mb-2 pointer-events-none"></i>
+            <span class="text-sm font-semibold text-slate-700 pointer-events-none">เลือกหรือลากไฟล์บิล / ใบเสร็จมาวางที่นี่ (อัปโหลดได้หลายไฟล์)</span>
+            <span class="text-xs text-slate-500 mt-1 pointer-events-none">รองรับ JPG, PNG, WEBP และ PDF (ลากไฟล์มาวางได้เลย)</span>
             <input type="file" id="ocrFileInput" accept="image/*,application/pdf,.pdf" multiple class="hidden"
               onchange="handleOcrFile(event)" />
           </label>
@@ -1123,7 +1123,7 @@
     </div>
   </div>
 
-  <script src="app.js?v=4.1.11"></script>
+  <script src="app.js?v=4.1.12"></script>
 </body>
 
 </html>
