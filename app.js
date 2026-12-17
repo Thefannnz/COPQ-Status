@@ -909,6 +909,22 @@ function clearHubDateFilter() {
   renderHubAllViews();
 }
 
+function extractYearMonthKey(dateStr) {
+  const s = String(dateStr || '').trim();
+  if (!s) return '';
+  // รองรับ YYYY-MM-DD หรือ YYYY-MM
+  const isoMatch = s.match(/^(\d{4})[-/](\d{1,2})/);
+  if (isoMatch) {
+    return `${isoMatch[1]}-${isoMatch[2].padStart(2, '0')}`;
+  }
+  // รองรับ DD/MM/YYYY หรือ DD-MM-YYYY
+  const dmyMatch = s.match(/^\d{1,2}[-/](\d{1,2})[-/](\d{4})/);
+  if (dmyMatch) {
+    return `${dmyMatch[2]}-${dmyMatch[1].padStart(2, '0')}`;
+  }
+  return s.slice(0, 7);
+}
+
 function applyHubDateFilterAndSort(list) {
   let result = [...list];
   if (hubFilterExactDate) {
@@ -918,6 +934,10 @@ function applyHubDateFilterAndSort(list) {
     result.sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
   } else if (hubDateSortOrder === 'DATE_ASC') {
     result.sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
+  } else if (hubDateSortOrder === 'MONTH_DESC') {
+    result.sort((a, b) => extractYearMonthKey(b.date).localeCompare(extractYearMonthKey(a.date)));
+  } else if (hubDateSortOrder === 'MONTH_ASC') {
+    result.sort((a, b) => extractYearMonthKey(a.date).localeCompare(extractYearMonthKey(b.date)));
   }
   return result;
 }
@@ -1213,6 +1233,10 @@ function renderHubCostTable(scopedCosts, scopedCases) {
       return String(b.costDate || '').localeCompare(String(a.costDate || ''));
     } else if (hubDateSortOrder === 'DATE_ASC') {
       return String(a.costDate || '').localeCompare(String(b.costDate || ''));
+    } else if (hubDateSortOrder === 'MONTH_DESC') {
+      return extractYearMonthKey(b.costDate).localeCompare(extractYearMonthKey(a.costDate));
+    } else if (hubDateSortOrder === 'MONTH_ASC') {
+      return extractYearMonthKey(a.costDate).localeCompare(extractYearMonthKey(b.costDate));
     }
     return (caseOrderMap.get(a.caseId) ?? 9999) - (caseOrderMap.get(b.caseId) ?? 9999);
   });
