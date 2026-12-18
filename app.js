@@ -1320,7 +1320,7 @@ function renderHubCaseTable(scopedCases) {
             <option value="QC" ${hub === 'QC' ? 'selected' : ''}>QC</option>
           </select>
         </td>
-        <td class="px-2.5 py-2.5 whitespace-nowrap">${escapeHtml(c.date)}</td>
+        <td class="px-2.5 py-2.5 whitespace-nowrap">${escapeHtml(formatDateDDMMYYYY(c.date))}</td>
         <td class="px-2.5 py-2.5">
           <div class="font-semibold text-slate-800">${escapeHtml(c.patientName || '-')}</div>
           <div class="text-[11px] text-slate-500">HN: ${escapeHtml(c.hn || '-')}</div>
@@ -1398,7 +1398,7 @@ function renderHubCaseTable(scopedCases) {
                     <td class="px-2.5 py-1.5 font-medium">${escapeHtml(item.category)}</td>
                     <td class="px-2.5 py-1.5">${escapeHtml(item.subItem)}</td>
                     <td class="px-2.5 py-1.5"><span class="px-1.5 py-0.5 rounded text-[10px] font-medium ${getImpactBadgeClass(item.impactType)}">${escapeHtml(item.impactType)}</span></td>
-                    <td class="px-2.5 py-1.5">${escapeHtml(item.costDate)}</td>
+                    <td class="px-2.5 py-1.5">${escapeHtml(formatDateDDMMYYYY(item.costDate))}</td>
                     <td class="px-2.5 py-1.5 text-right font-bold text-[#AE232A]">${parseAmount(item.amount).toLocaleString('th-TH', { minimumFractionDigits: 2 })}</td>
                     <td class="px-2.5 py-1.5 text-center">
                       <select onchange="updateCostLineStatus('${escapeHtml(item.costId)}', this.value)"
@@ -1465,7 +1465,7 @@ function renderHubCostTable(scopedCosts, scopedCases) {
         </td>
         <td class="px-2.5 py-2 text-center font-semibold text-slate-500">${idx + 1}</td>
         <td class="px-2.5 py-2 font-bold text-[#1B3668] whitespace-nowrap">${escapeHtml(item.caseId)}</td>
-        <td class="px-2.5 py-2 whitespace-nowrap">${escapeHtml(item.costDate)}</td>
+        <td class="px-2.5 py-2 whitespace-nowrap">${escapeHtml(formatDateDDMMYYYY(item.costDate))}</td>
         <td class="px-2.5 py-2">
           <div class="font-medium text-slate-800">${escapeHtml(parent.patientName || parent.hn || '-')}</div>
           <div class="text-[11px] text-slate-500">${escapeHtml(parent.dept || '-')}</div>
@@ -2116,6 +2116,29 @@ function normalizeBillDate(rawDateStr, hintText = '') {
   return '';
 }
 
+function formatDateDDMMYYYY(dateStr) {
+  const s = String(dateStr || '').trim();
+  const m = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (m) return `${m[3]}/${m[2]}/${m[1]}`;
+  return s;
+}
+
+function parseInputDateToISO(val) {
+  const s = String(val || '').trim();
+  if (!s) return '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  const m = s.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})$/);
+  if (m) {
+    const d = parseInt(m[1], 10);
+    const mo = parseInt(m[2], 10);
+    const y = normalizeYearToCE(m[3]);
+    if (y >= 2000 && y <= 2100 && mo >= 1 && mo <= 12 && d >= 1 && d <= 31) {
+      return `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    }
+  }
+  return normalizeBillDate(s) || s;
+}
+
 function mapExtractedDepartment(rawDept, hintText = '') {
   const combined = `${rawDept || ''} ${hintText || ''}`.trim();
   const lower = combined.toLowerCase();
@@ -2701,7 +2724,7 @@ function renderOcrStagingTable() {
         <tr class="hover:bg-slate-50">
           <td class="px-2 py-2 text-center">${idx + 1}</td>
           <td class="px-2 py-2"><input type="text" value="${escapeHtml(b.caseId)}" onchange="stagedOcrBills[${idx}].caseId=this.value" class="w-full px-2 py-1 border rounded font-bold text-[#1B3668]" /></td>
-          <td class="px-2 py-2"><input type="date" value="${escapeHtml(b.date)}" onchange="stagedOcrBills[${idx}].date=this.value" class="w-full px-2 py-1 border rounded" /></td>
+          <td class="px-2 py-2"><input type="text" value="${escapeHtml(formatDateDDMMYYYY(b.date))}" placeholder="DD/MM/YYYY" onchange="stagedOcrBills[${idx}].date=parseInputDateToISO(this.value); this.value=formatDateDDMMYYYY(stagedOcrBills[${idx}].date);" class="w-full px-2 py-1 border rounded text-center font-medium" /></td>
           <td class="px-2 py-2"><input type="text" value="${escapeHtml(b.hn || '')}" onchange="stagedOcrBills[${idx}].hn=this.value" placeholder="HN" class="w-full px-2 py-1 border rounded font-semibold text-slate-700" /></td>
           <td class="px-2 py-2"><input type="text" value="${escapeHtml(b.ememoNo || '')}" onchange="stagedOcrBills[${idx}].ememoNo=this.value" placeholder="เลขที่ e-Memo" class="w-full px-2 py-1 border rounded font-medium text-[#1B3668]" /></td>
           <td class="px-2 py-2"><input type="text" value="${escapeHtml(b.sapRef || '')}" onchange="stagedOcrBills[${idx}].sapRef=this.value" placeholder="SAP e-Memo" class="w-full px-2 py-1 border rounded font-medium text-emerald-800" /></td>
